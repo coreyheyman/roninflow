@@ -19,7 +19,7 @@ import { addItem, removeItem } from '../lib/grid';
 import { CATEGORIES, WIDGETS, dashboardList, freeName, layoutFor, optionOf, presetLayout, searchWidgets } from '../lib/widgets';
 import {
   summarize, equityCurve, inRange, mostTraded, fmtShortDate, fmtDate, fmtTime12, fmtTime24, fmtHold, pfText, groupByDay, sortByEntry, pctChange,
-  WEEKDAYS, toDate, fmtMoney, keyOf, HOLD_CAP_SECONDS, money0, perfRatio, maxDrawdown, romad, ratioText, holdSeconds,
+  WEEKDAYS, toDate, fmtMoney, keyOf, HOLD_CAP_SECONDS, money0, perfRatio, maxDrawdown, romad, ratioText, holdSeconds, datePresets, todayKey,
 } from '../lib/stats';
 
 function previousRange(range, allTrades) {
@@ -43,7 +43,15 @@ export default function Dashboard() {
   const openDay = useOpenDay();
   const { state, setSetting } = useStore();
   const all = useAccountTrades();
-  const [range, setRange] = useState({ from: null, to: null });
+  // the time period is remembered (Settings → dashRange) and opens with the dashboard: a preset ("This week") rolls
+  // forward with the calendar; dates you picked yourself stay as they are
+  const saved = state.settings.dashRange;
+  const today = todayKey();
+  const range = useMemo(() => {
+    if (saved?.preset) { const p = datePresets().find((x) => x.label === saved.preset); if (p) return { from: p.from, to: p.to, preset: p.label }; }
+    return saved?.from || saved?.to ? { from: saved.from || null, to: saved.to || null } : { from: null, to: null };
+  }, [saved, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setRange = (r) => setSetting('dashRange', r?.preset ? { preset: r.preset } : r?.from || r?.to ? { from: r.from || null, to: r.to || null } : null);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const boards = dashboardList(state.settings);
   const name = boards.includes(state.settings.dashView) ? state.settings.dashView : boards[0];

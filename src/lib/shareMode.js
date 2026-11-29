@@ -10,7 +10,7 @@ export const SNAPSHOT = (() => { try { return window.__RF_SNAPSHOT__ || null; } 
 export const IS_VIEWER = !!(SHARE_TOKEN || SNAPSHOT);
 
 /** Settings a viewer may change for themselves (not saved): how things are shown, never what's in the journal. */
-export const VIEW_PREFS = new Set(['account', 'dashView', 'reviewChart', 'execTf', 'ecView', 'diaryChart', 'acctLimits', 'hideBreached', 'sidebarCollapsed', 'theme', 'privacy']);
+export const VIEW_PREFS = new Set(['account', 'dashView', 'dashRange', 'reviewChart', 'execTf', 'ecView', 'diaryChart', 'acctLimits', 'hideBreached', 'sidebarCollapsed', 'theme', 'privacy']);
 
 /** Pages a shared journal shows (the rest need the owner's computer, or are private). */
 export const VIEWER_SECTIONS = new Set(['dashboard', 'journal', 'diary', 'review', 'strategy', 'risk', 'accounts']);

@@ -2,6 +2,14 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+
+- **Your phone syncs much faster:** trade screenshots used to be stored inside the journal as text, about 13 MB of a 15 MB journal. Your phone and every open window downloaded all of it again after each change, and the home server relayed it uncompressed. Now:
+  - Screenshots are moved into image files once, when RoninFlow starts (that day's backup keeps the original). The trade keeps a short link, the same picture on several copy-traded accounts is stored once, and new screenshots go to files as they're saved.
+  - The journal is sent compressed, so a phone typically downloads a small fraction of what it did.
+  - Pictures are cached by your phone and browser, so each one downloads only once.
+- **The dashboard remembers its time period:** it opens on the period you last picked, and changes when you pick another. A preset like "This week" or "This month" moves forward with the calendar, and the button shows its name.
+
 ## 2.2.4
 
 - **GEX converts to futures prices around market holidays:** before the open on the day after a holiday (e.g. the Friday after Thanksgiving), the levels are matched to ES/NQ at the last real cash close instead of the holiday's, and the 1:00 PM early closes are known.

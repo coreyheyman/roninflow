@@ -199,7 +199,10 @@ export function StoreProvider({ children }) {
       try {
         const r = await fetch('/api/data/state', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: `{"state":${json},"baseVersion":${s0.version}}` });
         const j = await jsonOf(r);
-        if (r.ok) { s0.version = j.version; s0.lastJson = json; s0.base = snap; setStorage((x) => ({ ...x, savedAt: new Date().toISOString(), error: null })); }
+        if (r.ok) {
+          s0.version = j.version; s0.lastJson = json; s0.base = snap; setStorage((x) => ({ ...x, savedAt: new Date().toISOString(), error: null }));
+          if (j.rewritten) pull(); // the server moved new screenshots into files: take the copy with the links
+        }
         else if (r.status === 409) {
           // another window saved first (the chart's trade review, a second tab, ATAS sync in another window): keep both —
           // your changes laid over the newer copy, then saved again — instead of throwing yours away

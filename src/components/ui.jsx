@@ -204,7 +204,7 @@ export function DateRange({ value, onChange }) {
   const presets = datePresets();
   const [anchor, setAnchor] = useState(() => new Date());
   const [pick, setPick] = useState(null);
-  const label = value?.from || value?.to ? (value.from === value.to ? fmtDate(value.from) : `${value.from ? fmtDate(value.from) : '…'} – ${value.to ? fmtDate(value.to) : '…'}`) : 'Select date range';
+  const label = value?.preset ? value.preset : value?.from || value?.to ? (value.from === value.to ? fmtDate(value.from) : `${value.from ? fmtDate(value.from) : '…'} – ${value.to ? fmtDate(value.to) : '…'}`) : 'Select date range';
   const y = anchor.getFullYear();
   const m = anchor.getMonth();
   const first = (new Date(y, m, 1).getDay() + 6) % 7;
@@ -230,7 +230,7 @@ export function DateRange({ value, onChange }) {
         <div className="row" style={{ alignItems: 'stretch' }}>
           <div className="col" style={{ width: 150, borderRight: '1px solid var(--border)', paddingRight: 6 }}>
             {presets.map((p) => (
-              <button key={p.label} className="pop-item" onClick={() => { onChange({ from: p.from, to: p.to }); close(); }}>{p.label}</button>
+              <button key={p.label} className="pop-item" onClick={() => { onChange({ from: p.from, to: p.to, preset: p.label }); close(); }}>{p.label}</button>
             ))}
           </div>
           <div style={{ padding: '6px 10px', flex: 1 }}>

@@ -24,6 +24,7 @@ import { createVault } from './secrets.js';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { execFile } from 'node:child_process';
 
 const MAX_STATE = 80e6;
@@ -173,6 +174,29 @@ export function lanUrls(port) {
   return out;
 }
 
+// ---- screenshots out of the journal file ----
+// Trade screenshots used to live inside journal.json as data URLs — megabytes that every phone and browser downloaded
+// again after each change. They're moved into data/images (named by their content, so copies of the same picture on
+// several copy-traded accounts share one file) and the trade keeps a short link to it.
+const DATA_IMG = /^data:(image\/(?:png|jpeg|webp|gif|bmp));base64,/;
+const hasInline = (shot) => (typeof shot === 'string' ? shot.startsWith('data:image/') : !!shot && typeof shot === 'object' && [shot.src, shot.orig].some((x) => typeof x === 'string' && x.startsWith('data:image/')));
+export function externalizeShots(state, saveImage) {
+  let changed = false;
+  const out = (v) => {
+    const m = typeof v === 'string' && v.match(DATA_IMG);
+    if (!m) return v;
+    const id = saveImage(m[1], Buffer.from(v.slice(m[0].length), 'base64'));
+    if (!id) return v;
+    changed = true;
+    return `/api/data/images/${id}`;
+  };
+  for (const t of state?.trades || []) {
+    if (!Array.isArray(t.screenshots) || !t.screenshots.some(hasInline)) continue;
+    t.screenshots = t.screenshots.map((x) => (typeof x === 'string' ? out(x) : x && typeof x === 'object' ? { ...x, src: out(x.src), ...(x.orig ? { orig: out(x.orig) } : {}) } : x));
+  }
+  return changed;
+}
+
 // ---------------- data store ----------------
 export function createDataHandler(dataDir, { onChange } = {}) {
   const stateFile = path.join(dataDir, 'journal.json');
@@ -188,6 +212,19 @@ export function createDataHandler(dataDir, { onChange } = {}) {
     savedAt = raw.savedAt || null;
   } catch { /* none yet */ }
   const persist = () => writeAtomic(stateFile, `{"version":${version},"savedAt":${JSON.stringify(savedAt)},"state":${cached}}`);
+  const saveImage = (mime, buf) => {
+    if (!EXT[mime] || !buf?.length) return null;
+    const id = `img_s${crypto.createHash('sha1').update(buf).digest('hex').slice(0, 24)}`;
+    if (!imgFile(id)) { fs.mkdirSync(imgDir, { recursive: true }); writeAtomic(path.join(imgDir, id + EXT[mime]), buf); onChange?.('image', { id }); }
+    return id;
+  };
+  /** the journal JSON with any inline screenshots moved out to files (null when there were none) */
+  const slim = (json) => {
+    if (!json || !json.includes('data:image/')) return null;
+    const st = JSON.parse(json);
+    return externalizeShots(st, saveImage) ? JSON.stringify(st) : null;
+  };
+  let gz = { version: -1, buf: null }; // the compressed download, made once per version
 
   const backup = () => {
     try {
@@ -205,6 +242,12 @@ export function createDataHandler(dataDir, { onChange } = {}) {
     return f ? path.join(imgDir, f) : null;
   };
 
+  // once: screenshots already inside the journal file move out (the day's backup keeps the file as it was)
+  try {
+    const lean = slim(cached);
+    if (lean) { backup(); cached = lean; version += 1; persist(); }
+  } catch { /* keep the file as it is */ }
+
   const handler = async function dataHandler(req, res, next, ctx = {}) {
     const url = new URL(req.url, 'http://x');
     const route = url.pathname.replace(/^\/api\/data/, '') || '/';
@@ -215,7 +258,15 @@ export function createDataHandler(dataDir, { onChange } = {}) {
         res.statusCode = 200;
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('Cache-Control', 'no-store');
-        return res.end(`{"version":${version},"savedAt":${JSON.stringify(savedAt)},"state":${cached ?? 'null'}}`);
+        res.setHeader('Vary', 'Accept-Encoding');
+        const body = `{"version":${version},"savedAt":${JSON.stringify(savedAt)},"state":${cached ?? 'null'}}`;
+        // compressed for phones and the home server's relay: a journal shrinks to a fraction of its size
+        if (/\bgzip\b/.test(String(req.headers['accept-encoding'] || '')) && body.length > 2048) {
+          if (gz.version !== version || !gz.buf) gz = { version, buf: zlib.gzipSync(body, { level: 6 }) };
+          res.setHeader('Content-Encoding', 'gzip');
+          return res.end(gz.buf);
+        }
+        return res.end(body);
       }
 
       if (route === '/state' && req.method === 'PUT') {
@@ -227,11 +278,12 @@ export function createDataHandler(dataDir, { onChange } = {}) {
         backup();
         // minVersion: the home-server copy merging offline edits asks for a version above any it handed out
         version = Math.max(version, Number(body.minVersion) || 0) + 1;
+        const rewritten = externalizeShots(body.state, saveImage); // new screenshots → files
         cached = JSON.stringify(body.state);
         savedAt = new Date().toISOString();
         persist();
         onChange?.('state', { version });
-        return send(res, 200, { version });
+        return send(res, 200, { version, ...(rewritten ? { rewritten: true } : {}) }); // rewritten: the app reloads to get the links
       }
 
       if (route === '/images' && req.method === 'GET') {
@@ -282,7 +334,7 @@ export function createDataHandler(dataDir, { onChange } = {}) {
   };
   /** Home-server copy: current snapshot, and replacing it with the PC's. */
   handler.current = () => ({ version, savedAt, json: cached });
-  handler.load = ({ version: v, savedAt: at, json }) => { version = v; savedAt = at || null; cached = json; persist(); };
+  handler.load = ({ version: v, savedAt: at, json }) => { version = v; savedAt = at || null; cached = (() => { try { return slim(json) || json; } catch { return json; } })(); persist(); };
   handler.imageFile = imgFile;
   handler.imageDir = imgDir;
   return handler;

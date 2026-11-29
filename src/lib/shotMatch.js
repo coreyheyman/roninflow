@@ -2,6 +2,7 @@
 // minute's grace before the entry), else the trade that closed most recently within `after` minutes, else that day's
 // diary. Trade times are wall-clock times in your home time zone, so the picture's time is turned into one too.
 import { wallClock, toDate } from './stats';
+import { IS_VIEWER, shareImageUrl } from './shareMode';
 
 const ROOT = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^(M?[A-Z]{1,3}?)[FGHJKMNQUVXZ]\d{1,4}$/, '$1');
 /** Does the instrument read off the picture ("MNQ 1m", "NQZ2026 · 5m") fit this trade's symbol? */
@@ -73,4 +74,10 @@ export function shotTime(name, lastModified) {
 export const shotDay = (t) => (typeof t === 'string' ? t.slice(0, 10) : wallClock(new Date(t)).slice(0, 10));
 
 /** A trade screenshot is a picture URL, or { src, orig, annot } once you've drawn on it. */
-export const shotSrc = (s) => (typeof s === 'string' ? s : s?.src || '');
+const SERVER_IMG = /^\/api\/data\/images\/(img_[a-z0-9_]+)$/i;
+/** a screenshot's picture: a data URL, or a link to the journal server's copy (a shared journal serves it via its link) */
+export const shotSrc = (s) => {
+  const src = typeof s === 'string' ? s : s?.src || '';
+  const m = IS_VIEWER && src.match(SERVER_IMG);
+  return m ? shareImageUrl(m[1]) || '' : src;
+};
