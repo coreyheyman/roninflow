@@ -339,6 +339,46 @@ namespace TradeJournal
         [Tab(TabName = "News", TabOrder = 5)]
         public EventLevel EventFilter { get; set; } = EventLevel.MediumAndHigh;
 
+        [Display(Name = "US (USD)", GroupName = "Event markets", Order = 200)]
+        [Tab(TabName = "News", TabOrder = 5)]
+        public bool EvMktUSD { get; set; } = true;
+
+        [Display(Name = "Euro area (EUR)", GroupName = "Event markets", Order = 201)]
+        [Tab(TabName = "News", TabOrder = 5)]
+        public bool EvMktEUR { get; set; } = true;
+
+        [Display(Name = "UK (GBP)", GroupName = "Event markets", Order = 202)]
+        [Tab(TabName = "News", TabOrder = 5)]
+        public bool EvMktGBP { get; set; } = true;
+
+        [Display(Name = "Japan (JPY)", GroupName = "Event markets", Order = 203)]
+        [Tab(TabName = "News", TabOrder = 5)]
+        public bool EvMktJPY { get; set; } = true;
+
+        [Display(Name = "Canada (CAD)", GroupName = "Event markets", Order = 204)]
+        [Tab(TabName = "News", TabOrder = 5)]
+        public bool EvMktCAD { get; set; } = true;
+
+        [Display(Name = "Australia (AUD)", GroupName = "Event markets", Order = 205)]
+        [Tab(TabName = "News", TabOrder = 5)]
+        public bool EvMktAUD { get; set; } = true;
+
+        [Display(Name = "New Zealand (NZD)", GroupName = "Event markets", Order = 206)]
+        [Tab(TabName = "News", TabOrder = 5)]
+        public bool EvMktNZD { get; set; } = true;
+
+        [Display(Name = "Switzerland (CHF)", GroupName = "Event markets", Order = 207)]
+        [Tab(TabName = "News", TabOrder = 5)]
+        public bool EvMktCHF { get; set; } = true;
+
+        [Display(Name = "China (CNY)", GroupName = "Event markets", Order = 208)]
+        [Tab(TabName = "News", TabOrder = 5)]
+        public bool EvMktCNY { get; set; } = true;
+
+        [Display(Name = "Everywhere else", GroupName = "Event markets", Order = 209)]
+        [Tab(TabName = "News", TabOrder = 5)]
+        public bool EvMktOther { get; set; } = true;
+
         [Display(Name = "Headlines shown", GroupName = "News feed", Order = 69)]
         [Tab(TabName = "News", TabOrder = 5)]
         public NewsLevel NewsFilter { get; set; } = NewsLevel.AllNews;
@@ -1113,6 +1153,14 @@ namespace TradeJournal
 
         // ---------- pop-ups ----------
 
+        /// <summary>is this event's market switched on (News → Event markets)? Used by the feed, the markers and the pop-ups.</summary>
+        private bool MarketOn(EventItem e) => (e.Ccy ?? "").Trim().ToUpperInvariant() switch
+        {
+            "USD" => EvMktUSD, "EUR" => EvMktEUR, "GBP" => EvMktGBP, "JPY" => EvMktJPY, "CAD" => EvMktCAD,
+            "AUD" => EvMktAUD, "NZD" => EvMktNZD, "CHF" => EvMktCHF, "CNY" => EvMktCNY,
+            _ => EvMktOther,
+        };
+
         private static bool Passes(EventLevel level, string impact) => level switch
         {
             EventLevel.HighOnly => impact == "high",
@@ -1157,7 +1205,7 @@ namespace TradeJournal
                 }
                 foreach (var e in s.Events)
                 {
-                    if (EventWarnMinutes > 0 && Passes(PopupEventFilter, e.Impact) && e.T > nowMs && e.T - nowMs <= EventWarnMinutes * 60_000L)
+                    if (EventWarnMinutes > 0 && Passes(PopupEventFilter, e.Impact) && MarketOn(e) && e.T > nowMs && e.T - nowMs <= EventWarnMinutes * 60_000L)
                     {
                         var key = "w:" + e.Id;
                         if (_seen.Add(key))
@@ -1166,7 +1214,7 @@ namespace TradeJournal
                             add.Add(new Popup { Key = key, Kind = "soon", Impact = e.Impact, Title = $"{e.Ccy} {e.Title} at {Clock(e.T)}", Meta = $"Economic calendar · in {mins} min · {Cap(e.Impact)} impact" });
                         }
                     }
-                    if (PopupReleases && Passes(PopupEventFilter, e.Impact) && e.Actual.Length > 0 && e.T <= nowMs)
+                    if (PopupReleases && Passes(PopupEventFilter, e.Impact) && MarketOn(e) && e.Actual.Length > 0 && e.T <= nowMs)
                     {
                         var key = "r:" + e.Id;
                         if (_seen.Add(key) && _primed && nowMs - e.T < 30 * 60_000)
@@ -1582,7 +1630,7 @@ namespace TradeJournal
             var lastCandle = GetCandle(lastBar);
             var span = BarSeconds();
             var step = (double)(ChartInfo.PriceChartContainer.BarsWidth + ChartInfo.PriceChartContainer.BarSpacing);
-            foreach (var e in s.Events.Where(e => Passes(MarkerFilter, e.Impact)))
+            foreach (var e in s.Events.Where(e => Passes(MarkerFilter, e.Impact) && MarketOn(e)))
             {
                 var at = DateTimeOffset.FromUnixTimeMilliseconds(e.T).UtcDateTime;
                 var upcoming = at > lastCandle.LastTime;
@@ -2168,7 +2216,7 @@ namespace TradeJournal
             var sh = g.MeasureString("Ag", _small).Height;
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var market = s?.Market ?? "";
-            var events = s == null ? new List<EventItem>() : s.Events.Where(e => Passes(EventFilter, e.Impact)).ToList();
+            var events = s == null ? new List<EventItem>() : s.Events.Where(e => Passes(EventFilter, e.Impact) && MarketOn(e)).ToList();
             var news = s == null ? new List<NewsItem>() : s.News
                 .Where(n => Passes(NewsFilter, n.Importance) && (!OnlyThisMarket || market.Length == 0 || n.Tags.Any(t => t.M == market)))
                 .Take(NewsLines).ToList();
