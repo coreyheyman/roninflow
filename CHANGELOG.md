@@ -2,7 +2,7 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
-## Unreleased
+## 2.2.5
 
 - **Your phone syncs much faster:** trade screenshots used to be stored inside the journal as text, about 13 MB of a 15 MB journal. Your phone and every open window downloaded all of it again after each change, and the home server relayed it uncompressed. Now:
   - Screenshots are moved into image files once, when RoninFlow starts (that day's backup keeps the original). The trade keeps a short link, the same picture on several copy-traded accounts is stored once, and new screenshots go to files as they're saved.
@@ -16,6 +16,8 @@ Each release's notes on GitHub come from its section here (`## x.y.z`, newest fi
 - **No more chart dragging after opening the journal from the chart:** clicking "RoninFlow" on the account panel, the contract-roll reminder or an execution opened its window the moment the button went down. The window took the mouse before the release, so ATAS kept dragging the chart as if the button were still held. These windows now open on the release.
 - **Collapse the account panel:** click its top bar to fold it down to one line (account and today's P&L) and click again to open it. **Account → Panel → Start collapsed** opens it folded.
 - **The dashboard remembers its time period:** it opens on the period you last picked, and changes when you pick another. A preset like "This week" or "This month" moves forward with the calendar, and the button shows its name.
+
+**Updating:** restart RoninFlow; on its first start it moves trade screenshots out of the journal file, and that day's backup keeps the original. Then reinstall the ATAS add-on with ATAS closed (`npm run addon`) for the goal levels, the collapsible account panel and the chart-drag fix.
 
 ## 2.2.4
 
