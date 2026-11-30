@@ -2,6 +2,10 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+
+- **One order for several contracts shows as one execution on the chart:** ATAS reports each contract of a fill as its own trade, so a 2-lot entry was drawn as two stacked 1-lot entries and exits. Those now merge into one execution with the combined size. Arrows at the same spot are drawn once with their total, for example a 2-lot entry that was closed in two separate exits.
+
 ## 2.2.5
 
 - **Your phone syncs much faster:** trade screenshots used to be stored inside the journal as text, about 13 MB of a 15 MB journal. Your phone and every open window downloaded all of it again after each change, and the home server relayed it uncompressed. Now:

@@ -523,9 +523,13 @@ namespace TradeJournal
                 if (!all && !string.Equals(acct, account, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!SameInstrument(t.Security?.Code ?? t.SecurityCode)) continue;
                 if (t.OpenTime < from) continue;
-                // the same trade copied to several accounts is drawn once, with the combined quantity
-                var key = all ? $"{t.OpenTime:yyyyMMddHHmmss}|{t.OpenPrice}|{t.ClosePrice}|{t.IsComplete}|{Math.Sign(t.OpenVolume)}" : t.Id.ToString();
-                if (all && seen.TryGetValue(key, out var dup))
+                // one order for several contracts comes from ATAS as one trade per contract: drawn once, with the combined
+                // size (same account, side, entry and exit) — and with every account shown, the same trade copied to
+                // several accounts is drawn once too
+                var key = all
+                    ? $"{t.OpenTime:yyyyMMddHHmmss}|{t.OpenPrice}|{t.ClosePrice}|{t.IsComplete}|{Math.Sign(t.OpenVolume)}"
+                    : $"{acct}|{t.OpenTime:yyyyMMddHHmmss}|{(t.IsComplete ? t.CloseTime.ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture) : "open")}|{t.OpenPrice}|{t.ClosePrice}|{t.IsComplete}|{Math.Sign(t.OpenVolume)}";
+                if (seen.TryGetValue(key, out var dup))
                 {
                     dup.Qty += Math.Abs(t.OpenVolume);
                     dup.Net += t.PnL - Math.Abs(t.Commission ?? 0m);
@@ -546,7 +550,7 @@ namespace TradeJournal
                     Symbol = t.Security?.Code ?? t.SecurityCode ?? "",
                 };
                 row.Ids.Add(t.Id.ToString());
-                if (all) seen[key] = row;
+                seen[key] = row;
                 rows.Add(row);
             }
             GroupPositions(rows);
@@ -643,6 +647,10 @@ namespace TradeJournal
             g.SetClip(r);
             try
             {
+                // arrows at the same spot (one fill split across several trades: a 2-lot entry closed in two exits) are
+                // drawn once, with the combined size
+                var marks = new Dictionary<(int X, int Y, bool Buy), decimal>();
+                void Mark(int mx, int my, bool buy, decimal qty) => marks[(mx, my, buy)] = (marks.TryGetValue((mx, my, buy), out var q0) ? q0 : 0m) + qty;
                 foreach (var e in list)
                 {
                     var b1 = BarAt(e.Open);
@@ -658,8 +666,8 @@ namespace TradeJournal
                         var y2 = ChartInfo.GetYByPrice(e.ClosePrice, false);
                         if (ExecConnect)
                             g.DrawLine((e.Pos?.Net ?? e.Net) >= 0 ? _execPenWin! : _execPenLoss!, x1, y1, x2, y2); // coloured by the whole position
-                        DrawMarker(g, x1, y1, e.Long, e.Qty);
-                        DrawMarker(g, x2, y2, !e.Long, e.Qty);
+                        Mark(x1, y1, e.Long, e.Qty);
+                        Mark(x2, y2, !e.Long, e.Qty);
                         Hit(e, x1, y1);
                         Hit(e, x2, y2);
                         if (ExecShowResult && (e.Pos == null || e.Pos.Last == e)) // a scaled position: one total, at its last exit
@@ -667,10 +675,11 @@ namespace TradeJournal
                     }
                     else
                     {
-                        DrawMarker(g, x1, y1, e.Long, e.Qty);
+                        Mark(x1, y1, e.Long, e.Qty);
                         Hit(e, x1, y1);
                     }
                 }
+                foreach (var (m, qty) in marks) DrawMarker(g, m.X, m.Y, m.Buy, qty);
 
                 var tags = new List<Rectangle>();
                 // a horizontal line with its label chip sitting on top of it (below it when there's no room above)
