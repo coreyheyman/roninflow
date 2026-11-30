@@ -13,6 +13,8 @@ Each release's notes on GitHub come from its section here (`## x.y.z`, newest fi
   - the account's balance reaches its **max-loss floor** (static, end-of-day or intraday trailing, as set on the Accounts page) or **passes** (its profit target).
 
   They're worked out from your average price and size as they are now, so they move with every scale-in and scale-out, and each chip says how far away it is in dollars. Each one can be turned on and off (all off to start), with its own colour, solid / dashed / dotted line, thickness, or no line at all, just the chip.
+- **No more chart dragging after opening the journal from the chart:** clicking "RoninFlow" on the account panel, the contract-roll reminder or an execution opened its window the moment the button went down. The window took the mouse before the release, so ATAS kept dragging the chart as if the button were still held. These windows now open on the release.
+- **Collapse the account panel:** click its top bar to fold it down to one line (account and today's P&L) and click again to open it. **Account → Panel → Start collapsed** opens it folded.
 - **The dashboard remembers its time period:** it opens on the period you last picked, and changes when you pick another. A preset like "This week" or "This month" moves forward with the calendar, and the button shows its name.
 
 ## 2.2.4

@@ -76,6 +76,10 @@ namespace TradeJournal
         private readonly List<(string Sound, string Message, string Kind)> _alertQueue = new();
         private bool _newsCollapsed;
         private bool _statsCollapsed;
+        private bool? _accountCollapsedSet;                       // clicked open/closed this session (else the setting)
+        private bool AccountCollapsed => _accountCollapsedSet ?? AccountStartCollapsed;
+        private Rectangle _accountHeader = Rectangle.Empty;       // the account panel's top bar: click to collapse
+        private Action? _pendingOpen;                             // a window to open when the mouse button comes back up
         private bool _collapseInit;
         private Rectangle _statsRect = Rectangle.Empty;
         private Rectangle _accountRect = Rectangle.Empty;
@@ -117,6 +121,10 @@ namespace TradeJournal
         [Display(Name = "Show the account panel", GroupName = "Panel", Order = 20)]
         [Tab(TabName = "Account", TabOrder = 2)]
         public bool ShowAccount { get; set; } = true;
+
+        [Display(Name = "Start collapsed (click the panel's top bar to open or collapse it)", GroupName = "Panel", Order = 20)]
+        [Tab(TabName = "Account", TabOrder = 2)]
+        public bool AccountStartCollapsed { get; set; } = false;
 
         [Display(Name = "Placement", GroupName = "Panel", Order = 21)]
         [Tab(TabName = "Account", TabOrder = 2)]
@@ -1232,19 +1240,29 @@ namespace TradeJournal
                 if (!_detailRect.Contains(e.Location)) { _detail = null; RedrawChart(); return true; } // a click outside closes it
                 return true;
             }
+            // windows open when the button comes back up: opened on the press, the new window takes the mouse before
+            // the release, so the chart never hears it and keeps dragging as if the button were still held
             if (ShowAccount && OpenJournalOnClick && _brandRect.Contains(e.Location))
             {
-                JournalWindows.ShowJournal(Root() + "/", JournalWindows.CursorScreen(), JournalOnTop);
+                var at = JournalWindows.CursorScreen();
+                _pendingOpen = () => JournalWindows.ShowJournal(Root() + "/", at, JournalOnTop);
                 return true;
             }
             if (ShowAccount && _rollRect.Contains(e.Location))
             {
-                JournalWindows.ShowJournal(Root() + "/#/macro/rolls", JournalWindows.CursorScreen(), JournalOnTop, goTo: true);
+                var at = JournalWindows.CursorScreen();
+                _pendingOpen = () => JournalWindows.ShowJournal(Root() + "/#/macro/rolls", at, JournalOnTop, goTo: true);
+                return true;
+            }
+            if (ShowAccount && _accountHeader.Contains(e.Location))
+            {
+                _accountCollapsedSet = !AccountCollapsed;
+                RedrawChart();
                 return true;
             }
             if (ShowExecutions && ExecReview && ExecAt(e.Location) is Exec hit)
             {
-                OpenTradeReview(hit);
+                _pendingOpen = () => OpenTradeReview(hit);
                 return true;
             }
             if (ShowNews && _newsHeader.Contains(e.Location))
@@ -1293,12 +1311,22 @@ namespace TradeJournal
             return base.ProcessMouseDown(e);
         }
 
+        public override bool ProcessMouseUp(RenderControlMouseEventArgs e)
+        {
+            var open = _pendingOpen;
+            if (open == null) return base.ProcessMouseUp(e);
+            _pendingOpen = null;
+            // a moment after the release has reached the chart, so nothing is left half-pressed
+            System.Threading.Tasks.Task.Delay(40).ContinueWith(_ => { try { open(); } catch { } });
+            return true;
+        }
+
         public override StdCursor GetCursor(RenderControlMouseEventArgs e)
         {
             if ((ShowNews && _newsHeader.Contains(e.Location)) || (ShowAccount && ShowStats && _statsRect.Contains(e.Location)) || _closeBoxes.Any(b => b.Box.Contains(e.Location))
                 || _newsRows.Any(b => b.Box.Contains(e.Location)) || _detailButtons.Any(b => b.Box.Contains(e.Location)) || _popupBodies.Any(b => b.Box.Contains(e.Location) && b.Key.StartsWith("n:")) || (ShowHeatmap && HmShowButton && _hmButton.Contains(e.Location))
                 || (ShowAccount && _stateRect.Contains(e.Location)) || (_blockAsk && _blockButtons.Any(b => b.Box.Contains(e.Location)))
-                || (ShowAccount && OpenJournalOnClick && _brandRect.Contains(e.Location)) || (ShowAccount && _rollRect.Contains(e.Location)) || (ShowExecutions && ExecReview && ExecAt(e.Location) != null))
+                || (ShowAccount && OpenJournalOnClick && _brandRect.Contains(e.Location)) || (ShowAccount && _rollRect.Contains(e.Location)) || (ShowAccount && _accountHeader.Contains(e.Location)) || (ShowExecutions && ExecReview && ExecAt(e.Location) != null))
                 return StdCursor.Hand;
             return base.GetCursor(e);
         }
@@ -1640,7 +1668,7 @@ namespace TradeJournal
             try
             {
                 if (ShowAccount) DrawAccountBody(g, s, k);
-                else { _accountRect = Rectangle.Empty; _statsRect = Rectangle.Empty; }
+                else { _accountRect = Rectangle.Empty; _statsRect = Rectangle.Empty; _accountHeader = Rectangle.Empty; }
                 if (ShowAllPositions) DrawPositions(g, k);
             }
             finally { (_font, _bold, _small, _big, _k) = (f0, f1, f2, f3, 1f); }
@@ -1684,6 +1712,7 @@ namespace TradeJournal
             }
 
             // height first
+            var collapsed = AccountCollapsed;
             var h = pad + lh + pad; // header
             var chips = (ShowTierChip && acct != null && acct.TierName.Length > 0) || (ShowGammaChip && gammaText != null);
             if (chips) h += chipH + 8;
@@ -1719,6 +1748,7 @@ namespace TradeJournal
             else _statsRect = Rectangle.Empty;
             if (ShowGexLine && gx != null) h += lh + 12;
 
+            if (collapsed) { h = pad + lh + pad; _rollRect = Rectangle.Empty; _statsRect = Rectangle.Empty; } // just the top bar
             var p = Place(AccountPlacement, w, h, AccountX, AccountY);
             var rect = new Rectangle(p.X, p.Y, w, h);
             _accountRect = rect;
@@ -1734,7 +1764,12 @@ namespace TradeJournal
                 g.DrawLine(new RenderPen(A(AccentColor, 180), 1), x, y + lh + 1, cx, y + lh + 1); // underlined on hover: it's a link
             cx += 8;
             var id = portfolio?.AccountID ?? "no account";
-            Txt(g, id.Length > 9 ? id.Substring(0, 4) + "•••" + id.Substring(id.Length - 3) : id, _font, MutedColor, cx, y);
+            cx += Txt(g, id.Length > 9 ? id.Substring(0, 4) + "•••" + id.Substring(id.Length - 3) : id, _font, MutedColor, cx, y);
+            if (collapsed) // the day so far, so a collapsed panel still says how it's going
+            {
+                var dayPnl = day.Realised + (portfolio?.OpenPnL ?? 0m);
+                cx += 8 + Txt(g, Num(dayPnl, true), _bold, dayPnl > 0 ? PositiveColor : dayPnl < 0 ? NegativeColor : MutedColor, cx + 8, y);
+            }
             var state = s == null || (DateTime.UtcNow - s.At).TotalSeconds > 20 ? "offline" : blocked ? "blocked" : acct?.Paused == true ? "rules paused" : acct?.Enforcing == true ? "enforcing" : "live";
             var stateColor = state == "offline" ? MutedColor : state == "blocked" ? NegativeColor : state == "rules paused" ? WarningColor : PositiveColor;
             var sw = g.MeasureString(state, _small).Width;
@@ -1747,6 +1782,12 @@ namespace TradeJournal
             }
             g.DrawString(state, _small, hoverState ? TextColor : MutedColor, rect.Right - pad - sw, y + (lh - sh) / 2);
             g.FillEllipse(stateColor, new Rectangle(rect.Right - pad - sw - 12, y + lh / 2 - 3, 6, 6));
+            // the top bar collapses the panel: everything on it but the “RoninFlow” link and the status
+            _accountHeader = new Rectangle(rect.Left, rect.Top, w, pad + lh + pad);
+            var chevX = _stateRect.Left - (int)Math.Round(14 * k);
+            var chevHover = _accountHeader.Contains(MouseLocationInfo?.LastPosition ?? Point.Empty) && !_brandRect.Contains(MouseLocationInfo?.LastPosition ?? Point.Empty) && !_stateRect.Contains(MouseLocationInfo?.LastPosition ?? Point.Empty);
+            g.DrawString(collapsed ? "▸" : "▾", _small, chevHover ? TextColor : MutedColor, chevX, y + (lh - sh) / 2);
+            if (collapsed) return;
             y += lh + pad;
             g.DrawLine(new RenderPen(A(BorderColor, 255), 1), rect.Left + 1, y - pad / 2, rect.Right - 1, y - pad / 2);
 
