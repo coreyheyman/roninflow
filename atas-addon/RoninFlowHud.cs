@@ -568,6 +568,42 @@ namespace TradeJournal
         [SoundComboBoxEditor]
         public string TargetSound { get; set; } = "Not_Leavin";
 
+        [Display(Name = "Headline pop-up: play a sound", GroupName = "News pop-ups", Order = 190)]
+        [Tab(TabName = "Alerts", TabOrder = 8)]
+        public bool AlertNews { get; set; } = false;
+
+        [Display(Name = "Headline pop-up: sound", GroupName = "News pop-ups", Order = 191)]
+        [Tab(TabName = "Alerts", TabOrder = 8)]
+        [SoundComboBoxEditor]
+        public string NewsSound { get; set; } = "alert1";
+
+        [Display(Name = "High-impact headline pop-up: play a sound", GroupName = "News pop-ups", Order = 192)]
+        [Tab(TabName = "Alerts", TabOrder = 8)]
+        public bool AlertHighNews { get; set; } = false;
+
+        [Display(Name = "High-impact headline pop-up: sound", GroupName = "News pop-ups", Order = 193)]
+        [Tab(TabName = "Alerts", TabOrder = 8)]
+        [SoundComboBoxEditor]
+        public string HighNewsSound { get; set; } = "alert3";
+
+        [Display(Name = "Event starting soon pop-up: play a sound", GroupName = "News pop-ups", Order = 194)]
+        [Tab(TabName = "Alerts", TabOrder = 8)]
+        public bool AlertEventSoon { get; set; } = false;
+
+        [Display(Name = "Event starting soon pop-up: sound", GroupName = "News pop-ups", Order = 195)]
+        [Tab(TabName = "Alerts", TabOrder = 8)]
+        [SoundComboBoxEditor]
+        public string EventSoonSound { get; set; } = "alert2";
+
+        [Display(Name = "Event released pop-up: play a sound", GroupName = "News pop-ups", Order = 196)]
+        [Tab(TabName = "Alerts", TabOrder = 8)]
+        public bool AlertRelease { get; set; } = false;
+
+        [Display(Name = "Event released pop-up: sound", GroupName = "News pop-ups", Order = 197)]
+        [Tab(TabName = "Alerts", TabOrder = 8)]
+        [SoundComboBoxEditor]
+        public string ReleaseSound { get; set; } = "alert4";
+
         [Display(Name = "Daily profit target ($, 0 = the account's target in RoninFlow)", GroupName = "Daily loss limit and profit target", Order = 182)]
         [Tab(TabName = "Alerts", TabOrder = 8)]
         [Range(0, 1000000)]
@@ -681,7 +717,7 @@ namespace TradeJournal
             catch { }
             foreach (var (sound, message, kind) in due)
             {
-                var bg = kind is "win" or "target" ? PositiveColor : kind == "warn" ? WarningColor : kind is "entry" or "fill" ? AccentColor : NegativeColor;
+                var bg = kind is "win" or "target" ? PositiveColor : kind == "warn" ? WarningColor : kind is "entry" or "fill" or "news" ? AccentColor : NegativeColor;
                 try { AddAlert(SoundName(sound), InstrumentInfo?.Instrument ?? "", message, bg, Color.Black, AlertAtasPopup); }
                 catch { }
             }
@@ -1179,6 +1215,7 @@ namespace TradeJournal
         {
             var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var add = new List<Popup>();
+            (string Sound, string Message)? pendingSound = null;
             lock (_popLock)
             {
                 // contract roll: once a day, the morning it matters (and every day you're still on the old contract)
@@ -1232,10 +1269,23 @@ namespace TradeJournal
                     p.Shown = DateTime.UtcNow;
                     _popups.Add(p);
                 }
+                // a sound for the new pop-ups (News pop-ups under Alerts) — one per check, the most important first
+                var ping = add.Select(p =>
+                        p.Key.StartsWith("n:") ? (p.Kind == "high" && AlertHighNews ? (HighNewsSound, 3, p.Title) : AlertNews ? (NewsSound, 1, p.Title) : (null, 0, ""))
+                        : p.Key.StartsWith("r:") && AlertRelease ? (ReleaseSound, 2, p.Title)
+                        : p.Key.StartsWith("w:") && AlertEventSoon ? (EventSoonSound, 2, p.Title)
+                        : ((string?)null, 0, ""))
+                    .Where(x => x.Item1 != null).OrderByDescending(x => x.Item2).FirstOrDefault();
+                if (ping.Item1 != null) pendingSound = (ping.Item1, ping.Item3);
                 while (_popups.Count > 4)
                     _popups.RemoveAt(0);
                 if (_seen.Count > 4000)
                     _seen.Clear();
+            }
+            if (pendingSound is { } ps2) // just the sound (and ATAS's alert, if that's on): the pop-up is already on the chart
+            {
+                try { AddAlert(SoundName(ps2.Sound), InstrumentInfo?.Instrument ?? "", ps2.Message, AccentColor, Color.Black, AlertAtasPopup); }
+                catch { lock (_alertQueue) _alertQueue.Add((ps2.Sound, ps2.Message, "news")); }
             }
         }
 
