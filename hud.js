@@ -121,6 +121,8 @@ export function createHudHandler({ gexApi, newsApi, macroApi, riskApi, log = () 
       windowChangeMin: rule?.windowChangeMin ?? null,
       manualLock: !!rule?.manualLock,
       paused: !!rule?.paused,
+      floor: tier?.floor ?? null,   // the account's max-loss floor, as a balance
+      passAt: tier?.passAt ?? null, // the balance that passes the account
     };
   }
 

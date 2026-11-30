@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { riskState, riskOf } from './playbook';
 import { balanceGap } from './balance';
 import { homeTimeZone } from './stats';
+import { accountDrawdown } from './accountDD';
 
 export const WEEKDAYS = [1, 2, 3, 4, 5];
 export const DEFAULT_ENFORCE = { on: false, setAtas: true, dll: null, trail: null, windows: [], days: WEEKDAYS, flatten: true, flattenLoss: true, flattenTarget: false, target: null, targetOpen: true, maxTrades: null, maxConsec: null, consecMin: null, maxContracts: null };
@@ -64,7 +65,11 @@ export function allTiers(state) {
       if (!r) continue;
       const cfg = enforceOf(state, a.id);
       const dll = pos(cfg.dll) ?? (Number(r.tier.dailyLL) || 0);
-      out[a.id] = { name: r.tier.name, level: r.level, of: r.tiers.length, color: r.tier.color || '', dailyLoss: dll, trail: pos(cfg.trail) ?? dll, riskMin: Number(r.tier.riskMin) || 0, riskMax: Number(r.tier.riskMax) || 0, enforced: !!cfg.on, maxTrades: posInt(cfg.maxTrades), target: pos(cfg.target), targetOpen: cfg.targetOpen !== false, flattenLoss: !!cfg.on && cfg.flattenLoss !== false, flattenTarget: !!cfg.on && !!cfg.flattenTarget && pos(cfg.target) != null };
+      // the account's own goal posts as balances: the max-loss floor and the balance that passes it (chart markers)
+      let floor = null, passAt = null;
+      try { const dd = accountDrawdown(state, a); if (dd.maxDD > 0) floor = Math.round(dd.floor * 100) / 100; } catch { /* no drawdown rule */ }
+      if (Number(a.profitTarget) > 0 && a.status !== 'Passed') passAt = (Number(a.initial) || 0) + Number(a.profitTarget);
+      out[a.id] = { floor, passAt, name: r.tier.name, level: r.level, of: r.tiers.length, color: r.tier.color || '', dailyLoss: dll, trail: pos(cfg.trail) ?? dll, riskMin: Number(r.tier.riskMin) || 0, riskMax: Number(r.tier.riskMax) || 0, enforced: !!cfg.on, maxTrades: posInt(cfg.maxTrades), target: pos(cfg.target), targetOpen: cfg.targetOpen !== false, flattenLoss: !!cfg.on && cfg.flattenLoss !== false, flattenTarget: !!cfg.on && !!cfg.flattenTarget && pos(cfg.target) != null };
     } catch { /* an account without trades yet */ }
   }
   return out;

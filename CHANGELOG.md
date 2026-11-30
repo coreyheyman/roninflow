@@ -8,6 +8,11 @@ Each release's notes on GitHub come from its section here (`## x.y.z`, newest fi
   - Screenshots are moved into image files once, when RoninFlow starts (that day's backup keeps the original). The trade keeps a short link, the same picture on several copy-traded accounts is stored once, and new screenshots go to files as they're saved.
   - The journal is sent compressed, so a phone typically downloads a small fraction of what it did.
   - Pictures are cached by your phone and browser, so each one downloads only once.
+- **Goal levels on the chart (ATAS Suite → Executions → Goal levels):** while you're in a position, markers can show the prices where:
+  - today's P&L reaches your **daily profit target** or **daily loss limit**;
+  - the account's balance reaches its **max-loss floor** (static, end-of-day or intraday trailing, as set on the Accounts page) or **passes** (its profit target).
+
+  They're worked out from your average price and size as they are now, so they move with every scale-in and scale-out, and each chip says how far away it is in dollars. Each one can be turned on and off (all off to start), with its own colour, solid / dashed / dotted line, thickness, or no line at all, just the chip.
 - **The dashboard remembers its time period:** it opens on the period you last picked, and changes when you pick another. A preset like "This week" or "This month" moves forward with the calendar, and the button shows its name.
 
 ## 2.2.4

@@ -157,6 +157,82 @@ namespace TradeJournal
         [Tab(TabName = "Executions", TabOrder = 3)]
         public Color ExecScaleColor { get; set; } = Color.FromArgb(255, 77, 163, 255);
 
+        public enum GoalLine
+        {
+            [Display(Name = "Solid line")] Solid,
+            [Display(Name = "Dashed line")] Dashed,
+            [Display(Name = "Dotted line")] Dotted,
+            [Display(Name = "Chip only (no line)")] ChipOnly,
+        }
+
+        [Display(Name = "Show (where today's P&L reaches your daily profit target)", GroupName = "Goal levels · Daily profit target", Order = 360)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public bool ExecGoalTarget { get; set; } = false;
+
+        [Display(Name = "Colour", GroupName = "Goal levels · Daily profit target", Order = 361)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public Color ExecGoalTargetColor { get; set; } = Color.FromArgb(255, 43, 196, 138);
+
+        [Display(Name = "Line", GroupName = "Goal levels · Daily profit target", Order = 362)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public GoalLine ExecGoalTargetLine { get; set; } = GoalLine.Dashed;
+
+        [Display(Name = "Line thickness", GroupName = "Goal levels · Daily profit target", Order = 363)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        [Range(1, 5)]
+        public int ExecGoalTargetWidth { get; set; } = 1;
+
+        [Display(Name = "Show (where today's P&L reaches your daily loss limit)", GroupName = "Goal levels · Daily loss limit", Order = 365)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public bool ExecGoalDll { get; set; } = false;
+
+        [Display(Name = "Colour", GroupName = "Goal levels · Daily loss limit", Order = 366)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public Color ExecGoalDllColor { get; set; } = Color.FromArgb(255, 229, 72, 77);
+
+        [Display(Name = "Line", GroupName = "Goal levels · Daily loss limit", Order = 367)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public GoalLine ExecGoalDllLine { get; set; } = GoalLine.Dashed;
+
+        [Display(Name = "Line thickness", GroupName = "Goal levels · Daily loss limit", Order = 368)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        [Range(1, 5)]
+        public int ExecGoalDllWidth { get; set; } = 1;
+
+        [Display(Name = "Show (where the account's balance reaches its max-loss floor)", GroupName = "Goal levels · Account max loss", Order = 370)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public bool ExecGoalMaxLoss { get; set; } = false;
+
+        [Display(Name = "Colour", GroupName = "Goal levels · Account max loss", Order = 371)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public Color ExecGoalMaxLossColor { get; set; } = Color.FromArgb(255, 255, 120, 60);
+
+        [Display(Name = "Line", GroupName = "Goal levels · Account max loss", Order = 372)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public GoalLine ExecGoalMaxLossLine { get; set; } = GoalLine.Dashed;
+
+        [Display(Name = "Line thickness", GroupName = "Goal levels · Account max loss", Order = 373)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        [Range(1, 5)]
+        public int ExecGoalMaxLossWidth { get; set; } = 1;
+
+        [Display(Name = "Show (where the account's balance reaches its profit target (passes))", GroupName = "Goal levels · Account pass", Order = 375)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public bool ExecGoalPass { get; set; } = false;
+
+        [Display(Name = "Colour", GroupName = "Goal levels · Account pass", Order = 376)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public Color ExecGoalPassColor { get; set; } = Color.FromArgb(255, 116, 82, 255);
+
+        [Display(Name = "Line", GroupName = "Goal levels · Account pass", Order = 377)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        public GoalLine ExecGoalPassLine { get; set; } = GoalLine.Dashed;
+
+        [Display(Name = "Line thickness", GroupName = "Goal levels · Account pass", Order = 378)]
+        [Tab(TabName = "Executions", TabOrder = 3)]
+        [Range(1, 5)]
+        public int ExecGoalPassWidth { get; set; } = 1;
+
         #endregion
 
         #region Settings — heatmap
@@ -598,11 +674,11 @@ namespace TradeJournal
 
                 var tags = new List<Rectangle>();
                 // a horizontal line with its label chip sitting on top of it (below it when there's no room above)
-                void PriceLine(decimal price, Color c, string text, System.Drawing.Drawing2D.DashStyle dash)
+                void PriceLine(decimal price, Color c, string text, System.Drawing.Drawing2D.DashStyle dash, int width = 1, bool line = true)
                 {
                     var y = ChartInfo.GetYByPrice(price, false);
                     if (y < r.Top - 20 || y > r.Bottom + 20) return;
-                    g.DrawLine(new RenderPen(c, 1, dash), r.Left, y, r.Right, y);
+                    if (line) g.DrawLine(new RenderPen(c, Math.Max(1, width), dash), r.Left, y, r.Right, y);
                     var size = g.MeasureString(text, _small);
                     var h = size.Height + 4;
                     var box = new Rectangle(r.Right - size.Width - 90, y - h, size.Width + 10, h);
@@ -626,6 +702,40 @@ namespace TradeJournal
 
                 foreach (var line in plan.Lines)
                     PriceLine(line.Price, line.Color, line.Text, System.Drawing.Drawing2D.DashStyle.Dot);
+
+                // goal levels: the prices where today's P&L reaches the daily target / loss limit, and where the account's
+                // balance reaches its max-loss floor / pass target — from the position as it is now (average, size), so
+                // they move with every scale-in and scale-out
+                if (_avgPrice is decimal pa && _avgQty > 0 && (ExecGoalTarget || ExecGoalDll || ExecGoalMaxLoss || ExecGoalPass))
+                {
+                    var tick = InstrumentInfo?.TickSize ?? 0m;
+                    var lastPx = GetCandle(CurrentBar - 1)?.Close ?? pa;
+                    if (tick > 0 && _tickCost > 0)
+                    {
+                        var perPoint = _tickCost / tick * _avgQty; // dollars per point for the whole position
+                        var dir = _avgLong ? 1m : -1m;
+                        var openNow = (lastPx - pa) * dir * perPoint;
+                        var snapG = _snap;
+                        var acctG = snapG?.Account;
+                        var realised = _day.Realised;
+                        void Goal(bool on, string name, decimal openNeeded, bool profit, Color c, GoalLine style, int width)
+                        {
+                            if (!on || (profit ? openNeeded <= openNow : openNeeded >= openNow)) return; // already there
+                            var price = pa + dir * openNeeded / perPoint;
+                            price = Math.Round(price / tick) * tick;
+                            var dash = style switch { GoalLine.Solid => System.Drawing.Drawing2D.DashStyle.Solid, GoalLine.Dotted => System.Drawing.Drawing2D.DashStyle.Dot, _ => System.Drawing.Drawing2D.DashStyle.Dash };
+                            PriceLine(price, c, $"{name} · {Money(openNeeded - openNow, true)} away", dash, width, style != GoalLine.ChipOnly);
+                        }
+                        var target = TargetFor(snapG);
+                        if (target > 0) Goal(ExecGoalTarget, $"Daily target {Money(target, true)}", target - realised, true, ExecGoalTargetColor, ExecGoalTargetLine, ExecGoalTargetWidth);
+                        var dll = DllOverride > 0 ? DllOverride : acctG?.DailyLoss ?? 0;
+                        if (dll > 0) Goal(ExecGoalDll, $"DLL {Money(-dll)}", -dll - realised, false, ExecGoalDllColor, ExecGoalDllLine, ExecGoalDllWidth);
+                        decimal balance = 0;
+                        try { balance = TradingManager?.Portfolio?.Balance ?? 0m; } catch { }
+                        if (balance > 0 && acctG?.Floor > 0) Goal(ExecGoalMaxLoss, $"Max loss · floor {Money(acctG.Floor)}", acctG.Floor - balance, false, ExecGoalMaxLossColor, ExecGoalMaxLossLine, ExecGoalMaxLossWidth);
+                        if (balance > 0 && acctG?.PassAt > 0) Goal(ExecGoalPass, $"Pass · {Money(acctG.PassAt)}", acctG.PassAt - balance, true, ExecGoalPassColor, ExecGoalPassLine, ExecGoalPassWidth);
+                    }
+                }
             }
             finally
             {

@@ -52,7 +52,7 @@ namespace TradeJournal
         private sealed class EventItem { public string Id = "", Title = "", Ccy = "", Impact = "", Actual = "", Forecast = "", Previous = ""; public long T; }
         private sealed class Level { public decimal Price; public string Kind = ""; }
         private sealed class Gex { public string Index = "", Zone = "", Error = ""; public decimal Total; public decimal? Flip, CallWall, PutWall; public List<Level> Pos = new(), Neg = new(); public bool Delayed; public long At; }
-        private sealed class AccountInfo { public string TierName = "", TierColor = ""; public int Level, Of; public decimal DailyLoss, Trail, Target; public int MaxTrades; public bool TargetOpen = true, FlattenLoss, FlattenTarget; public bool Enforced, Enforcing, Blocked, Windowed, InWindow = true, ManualLock, Paused; public string Reason = ""; public int? WindowMin; }
+        private sealed class AccountInfo { public string TierName = "", TierColor = ""; public int Level, Of; public decimal DailyLoss, Trail, Target, Floor, PassAt; public int MaxTrades; public bool TargetOpen = true, FlattenLoss, FlattenTarget; public bool Enforced, Enforcing, Blocked, Windowed, InWindow = true, ManualLock, Paused; public string Reason = ""; public int? WindowMin; }
         private sealed class RollInfo { public string Symbol = "", Phase = "", To = "", LastLabel = "", Reason = ""; public long RollAt, LastAt; public int Days; public int? Share; }
         private sealed class Snapshot { public RollInfo? Roll; public long DayStartUtc; public string Market = ""; public AccountInfo? Account; public Gex? Gex; public List<EventItem> Events = new(); public List<NewsItem> News = new(); public string Error = ""; public DateTime At; public bool Enforcer; }
         private sealed class DayStats { public decimal Realised, Peak, AvgWin, AvgLoss, Best, Worst, GrossWin, GrossLoss; public int Trades, Wins, Losses; }
@@ -696,7 +696,7 @@ namespace TradeJournal
                 var ai = new AccountInfo
                 {
                     DailyLoss = Dec(a, "dailyLoss"), Trail = Dec(a, "trail"), MaxTrades = (int)Dec(a, "maxTrades"),
-                    Target = Dec(a, "target"), TargetOpen = !a.TryGetProperty("targetOpen", out var tgo) || tgo.ValueKind != JsonValueKind.False,
+                    Target = Dec(a, "target"), Floor = Dec(a, "floor"), PassAt = Dec(a, "passAt"), TargetOpen = !a.TryGetProperty("targetOpen", out var tgo) || tgo.ValueKind != JsonValueKind.False,
                     FlattenLoss = Bool(a, "flattenLoss"), FlattenTarget = Bool(a, "flattenTarget"),
                     Enforced = Bool(a, "enforced"), Enforcing = Bool(a, "enforcing"), Blocked = Bool(a, "blocked"), Reason = Str(a, "reason"), ManualLock = Bool(a, "manualLock"), Paused = Bool(a, "paused"),
                     Windowed = Bool(a, "windowed"), InWindow = !a.TryGetProperty("inWindow", out var iw) || iw.ValueKind != JsonValueKind.False,
