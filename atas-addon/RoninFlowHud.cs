@@ -1270,13 +1270,16 @@ namespace TradeJournal
                     _popups.Add(p);
                 }
                 // a sound for the new pop-ups (News pop-ups under Alerts) — one per check, the most important first
-                var ping = add.Select(p =>
-                        p.Key.StartsWith("n:") ? (p.Kind == "high" && AlertHighNews ? (HighNewsSound, 3, p.Title) : AlertNews ? (NewsSound, 1, p.Title) : (null, 0, ""))
-                        : p.Key.StartsWith("r:") && AlertRelease ? (ReleaseSound, 2, p.Title)
-                        : p.Key.StartsWith("w:") && AlertEventSoon ? (EventSoonSound, 2, p.Title)
-                        : ((string?)null, 0, ""))
-                    .Where(x => x.Item1 != null).OrderByDescending(x => x.Item2).FirstOrDefault();
-                if (ping.Item1 != null) pendingSound = (ping.Item1, ping.Item3);
+                string? pingSound = null; var pingRank = 0; var pingMsg = "";
+                foreach (var p in add)
+                {
+                    string? snd = null; var rank = 0;
+                    if (p.Key.StartsWith("n:")) { if (p.Kind == "high" && AlertHighNews) { snd = HighNewsSound; rank = 3; } else if (AlertNews) { snd = NewsSound; rank = 1; } }
+                    else if (p.Key.StartsWith("r:") && AlertRelease) { snd = ReleaseSound; rank = 2; }
+                    else if (p.Key.StartsWith("w:") && AlertEventSoon) { snd = EventSoonSound; rank = 2; }
+                    if (snd != null && rank > pingRank) { pingSound = snd; pingRank = rank; pingMsg = p.Title; }
+                }
+                if (pingSound != null) pendingSound = (pingSound, pingMsg);
                 while (_popups.Count > 4)
                     _popups.RemoveAt(0);
                 if (_seen.Count > 4000)
