@@ -2,11 +2,13 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
-## Unreleased
+## 2.2.6
 
 - **Sounds for news pop-ups (ATAS Suite → Alerts → News pop-ups):** a sound of your choice for headline pop-ups, a separate one for high-impact headlines, and ones for "event starting soon" and "event released". Pick any ATAS sound or your own .wav; each is off to start.
 - **Choose which markets' events the Suite shows (News → Event markets):** switches for US, Euro area, UK, Japan, Canada, Australia, New Zealand, Switzerland, China and everywhere else. They apply to the news feed's events, the event markers on the chart and the event pop-ups. All are on to start.
 - **One order for several contracts shows as one execution on the chart:** ATAS reports each contract of a fill as its own trade, so a 2-lot entry was drawn as two stacked 1-lot entries and exits. Those now merge into one execution with the combined size. Arrows at the same spot are drawn once with their total, for example a 2-lot entry that was closed in two separate exits.
+
+**Updating:** reinstall the ATAS add-on with ATAS closed (`npm run addon`). These are all Suite changes.
 
 ## 2.2.5
 
