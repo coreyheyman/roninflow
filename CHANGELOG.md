@@ -2,6 +2,10 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+
+- **Event chips on the chart stack upward:** events at the same time (or chips that would overlap) used to sit on top of each other. They now stack, with the most important on the bottom row and the least on top. Each line stops at the top of its stack.
+
 ## 2.2.6
 
 - **Sounds for news pop-ups (ATAS Suite → Alerts → News pop-ups):** a sound of your choice for headline pop-ups, a separate one for high-impact headlines, and ones for "event starting soon" and "event released". Pick any ATAS sound or your own .wav; each is off to start.

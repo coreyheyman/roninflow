@@ -1683,6 +1683,9 @@ namespace TradeJournal
             var lastCandle = GetCandle(lastBar);
             var span = BarSeconds();
             var step = (double)(ChartInfo.PriceChartContainer.BarsWidth + ChartInfo.PriceChartContainer.BarSpacing);
+            // place every chip first, then stack: events at the same time (or chips that would overlap) go upward,
+            // the most important on the bottom row, the least on top
+            var chips = new List<(EventItem E, int X, bool Upcoming, Color C, string Label, Size Size, int Rank)>();
             foreach (var e in s.Events.Where(e => Passes(MarkerFilter, e.Impact) && MarketOn(e)))
             {
                 var at = DateTimeOffset.FromUnixTimeMilliseconds(e.T).UtcDateTime;
@@ -1710,16 +1713,35 @@ namespace TradeJournal
                 var c = e.Impact == "high" ? NegativeColor : e.Impact == "medium" ? WarningColor : MutedColor;
                 var label = e.Impact == "high" ? "HIGH" : e.Impact == "medium" ? "MED" : "LOW";
                 if (upcoming) label += " " + Clock(e.T);
-                var size = g.MeasureString(label, _small);
-                var box = new Rectangle(x - size.Width / 2 - 5, r.Bottom - size.Height - 10, size.Width + 10, size.Height + 4);
-                if (MarkerLines)
-                    g.DrawLine(new RenderPen(A(c, upcoming ? 70 : 90), 1, upcoming ? System.Drawing.Drawing2D.DashStyle.Dot : System.Drawing.Drawing2D.DashStyle.Dash), x, r.Top, x, box.Top);
-                var chipFill = upcoming ? UpcomingChipFill : MarkerChipFill;
+                var rank = e.Impact == "high" ? 3 : e.Impact == "medium" ? 2 : 1;
+                chips.Add((e, x, upcoming, c, label, g.MeasureString(label, _small), rank));
+            }
+            var placed = new List<(Rectangle Box, int Index)>();
+            var order = chips.Select((ch, idx) => (ch, idx)).OrderBy(t => t.ch.E.T).ThenByDescending(t => t.ch.Rank).ThenBy(t => t.ch.X).ToList();
+            foreach (var (ch, idx) in order)
+            {
+                var hgt = ch.Size.Height + 4;
+                var box = new Rectangle(ch.X - ch.Size.Width / 2 - 5, r.Bottom - ch.Size.Height - 10, ch.Size.Width + 10, hgt);
+                for (var row = 0; row < 12 && placed.Any(pl => Rectangle.Inflate(pl.Box, 2, 1).IntersectsWith(box)); row++)
+                    box.Y -= hgt + 3; // up a row
+                placed.Add((box, idx));
+            }
+            if (MarkerLines) // lines first, so the chips sit on top of them
+                foreach (var (box, idx) in placed)
+                {
+                    var ch = chips[idx];
+                    var top = placed.Where(pl => chips[pl.Index].X == ch.X).Min(pl => pl.Box.Top); // stops at the top of its stack
+                    g.DrawLine(new RenderPen(A(ch.C, ch.Upcoming ? 70 : 90), 1, ch.Upcoming ? System.Drawing.Drawing2D.DashStyle.Dot : System.Drawing.Drawing2D.DashStyle.Dash), ch.X, r.Top, ch.X, top);
+                }
+            foreach (var (box, idx) in placed)
+            {
+                var ch = chips[idx];
+                var chipFill = ch.Upcoming ? UpcomingChipFill : MarkerChipFill;
                 if (chipFill.A > 0) g.FillRectangle(chipFill, box, 3);
-                if (MarkerChipTint) g.FillRectangle(A(c, upcoming ? 14 : 40), box, 3);
-                g.DrawRectangle(new RenderPen(A(c, upcoming ? 110 : 140), 1), box, 3);
-                g.DrawString(label, _small, upcoming ? A(c, 220) : c, box.X + 5, box.Y + 2);
-                if (box.Contains(mouse)) { hover = e; hoverX = x; }
+                if (MarkerChipTint) g.FillRectangle(A(ch.C, ch.Upcoming ? 14 : 40), box, 3);
+                g.DrawRectangle(new RenderPen(A(ch.C, ch.Upcoming ? 110 : 140), 1), box, 3);
+                g.DrawString(ch.Label, _small, ch.Upcoming ? A(ch.C, 220) : ch.C, box.X + 5, box.Y + 2);
+                if (box.Contains(mouse)) { hover = ch.E; hoverX = ch.X; }
             }
             if (hover != null)
             {
