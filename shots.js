@@ -6,7 +6,7 @@
 //   GET  /api/shots/config           → { on, folder, exists, after, suggestions, pending, imported, lastAt, error }
 //   POST /api/shots/config { on?, folder?, after? }   (turning it on only picks up pictures saved from then on)
 //   POST /api/shots/backfill { hours } → also queue pictures already in the folder from the last few hours
-//   GET  /api/shots/inbox?client=ID  → { items: [{ id, name, takenAt, size }], after } — and claims them for two
+//   GET  /api/shots/inbox?client=ID&limit=N → { items: [{ id, name, takenAt, size }], more, after } — and claims them for two
 //        minutes, so two open windows (your PC and your phone) don't both file the same picture
 //   POST /api/shots/release { ids }  → not filed yet (no trade for it so far) — free for the next look
 //   POST /api/shots/ack { ids }      → done with these (filed in the journal)
@@ -157,9 +157,12 @@ export function createShotsHandler(dataDir, { log = () => {}, now = () => Date.n
       if (route === '/inbox' && req.method === 'GET') {
         const client = String(url.searchParams.get('client') || '').slice(0, 40);
         const t = now();
-        const mine = inbox.filter((x) => !x.claim || x.claim.by === client || t - x.claim.at > 120e3);
+        // limit: a batch at a time (the oldest first), so a big pile of pictures is filed — and claimed — in steps
+        const limit = Math.max(1, Math.min(500, Number(url.searchParams.get('limit')) || 500));
+        const free = inbox.filter((x) => !x.claim || x.claim.by === client || t - x.claim.at > 120e3).sort((a, b) => a.takenAt - b.takenAt);
+        const mine = free.slice(0, limit);
         if (client) for (const x of mine) x.claim = { by: client, at: t };
-        return send(res, 200, { items: mine.map(({ claim, ...x }) => x), after: cfg.after, daysOnly: !!cfg.daysOnly });
+        return send(res, 200, { items: mine.map(({ claim, ...x }) => x), more: free.length - mine.length, after: cfg.after, daysOnly: !!cfg.daysOnly });
       }
       if (route === '/release' && req.method === 'POST') {
         const b = await body(req);

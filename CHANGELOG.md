@@ -2,6 +2,11 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+
+- **Screenshot folder imports handle big batches:** pictures are filed 10 at a time, oldest first, with each batch claimed and confirmed before the next. Before, a big pile ran past the two-minute claim and other open windows could pick the same pictures up again. Pictures that go on a trade link to the file the server already copied, instead of being downloaded and stored inside the journal again.
+- **Screenshots are named from their file names:** an instrument in the name ("12-3-26 ES.png", "MNQZ6 1m.png") becomes the caption straight away, with no AI request and no wait. The chart-reading AI is only asked when the name doesn't say, and the instrument traded nearest the time is the fallback when it can't read one. Pictures already filed without a caption are named from their files once.
+
 ## 2.2.7
 
 - **Event chips on the chart stack upward:** events at the same time (or chips that would overlap) used to sit on top of each other. They now stack, with the most important on the bottom row and the least on top. Each line stops at the top of its stack.

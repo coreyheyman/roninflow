@@ -1,5 +1,7 @@
 // Reads the instrument (and timeframe) printed in a chart screenshot's header, for auto-captions.
 import { chat, providerConfig } from './ai';
+import { wallClock } from './stats';
+import { PRODUCTS } from '../../rolls.js';
 
 /** The header strip of a screenshot (where ATAS prints the instrument and timeframe), as a small JPEG data URL. */
 async function headerStrip(file) {
@@ -39,11 +41,13 @@ export function retimeCaption(caption, tf) {
  * Uses the Trading Coach's AI provider when one is set up (one tiny request); otherwise, or if that fails,
  * falls back to the instrument traded that day when there was only one. Returns '' when unsure.
  */
-export async function chartCaption(file, { coach, daySymbols = [], onRequest } = {}) {
+export async function chartCaption(file, { coach, daySymbols = [], onRequest, guess = '', named = '' } = {}) {
   const provider = coach?.provider || 'local';
   const fixed = tfSetting(coach);
   const withTf = (sym) => (!sym ? '' : fixed !== 'auto' && fixed ? `${sym} · ${fixed}` : sym);
-  const fallback = withTf([...new Set(daySymbols)].length === 1 ? daySymbols[0] : '');
+  if (named) return withTf(named); // the file's name already says (no AI request, no wait)
+  // without the AI: the one instrument traded that day, else the best guess (the file's name, or the trade nearest in time)
+  const fallback = withTf([...new Set(daySymbols)].length === 1 ? daySymbols[0] : guess);
   if (provider === 'local' || (coach.requestsUsed >= coach.requestsLimit)) return fallback;
   try {
     const image = await headerStrip(file);
@@ -58,4 +62,39 @@ export async function chartCaption(file, { coach, daySymbols = [], onRequest } =
   } catch {
     return fallback;
   }
+}
+
+const root = (sym) => String(sym || '').toUpperCase().replace(/[FGHJKMNQUVXZ]\d{1,2}$/, '');
+
+/** The instrument written in a file's name — "12-3-26 ES.png" → "ES", "MNQZ6_1m.png" → "MNQZ6" — or ''. */
+export function nameSymbol(fileName) {
+  const tokens = String(fileName || '').replace(/\.[a-z0-9]+$/i, '').toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  let best = '';
+  for (const t of tokens) {
+    const m = /^([A-Z0-9]{1,4}?)([FGHJKMNQUVXZ])(\d{1,2})$/.exec(t);
+    const hit = PRODUCTS[t] ? t : m && PRODUCTS[m[1]] ? t : '';
+    if (hit && /[A-Z]/.test(hit) && hit.length > best.length) best = hit;
+  }
+  return best;
+}
+/**
+ * Which instrument a screenshot is of, without reading it: one of the day's instruments named in the file
+ * ("MESZ6 1m 2026-12-03.png"), else the one traded nearest the moment it was taken (within an hour). '' if neither.
+ */
+export function guessSymbol(fileName, takenAt, dayTrades = []) {
+  const written = nameSymbol(fileName);
+  if (written) return written;
+  const syms = [...new Set(dayTrades.map((t) => t.symbol).filter(Boolean))];
+  const name = String(fileName || '').toUpperCase();
+  const named = syms.filter((s) => { const r = root(s); return r.length >= 2 && new RegExp(`(^|[^A-Z])${r}`).test(name); }).sort((a, b) => root(b).length - root(a).length)[0];
+  if (named) return named;
+  let best = '', gap = 3600e3;
+  const at = Date.parse(wallClock(new Date(takenAt)) || '') || takenAt; // trades keep home-time wall clocks
+  for (const t of dayTrades) {
+    const a = Date.parse(t.entry), b = Date.parse(t.exit || t.entry);
+    if (!Number.isFinite(a)) continue;
+    const d = at >= a && at <= b ? 0 : Math.min(Math.abs(at - a), Math.abs(at - b));
+    if (d < gap) { gap = d; best = t.symbol; }
+  }
+  return best;
 }

@@ -89,3 +89,43 @@ test('“days only” puts every picture on its day, even one taken during a tra
   assert.deepEqual(p.map((x) => x.kind), ['day', 'day']);
   assert.equal(planSummary(p).dayCount, 1);
 });
+
+import { guessSymbol, nameSymbol } from '../src/lib/chartLabel.js';
+test('without the AI, a screenshot is named from its file name, else the trade nearest in time', () => {
+  const day = [
+    { symbol: 'MES', entry: '2026-12-03T06:40:00', exit: '2026-12-03T06:45:00' },
+    { symbol: 'MGC', entry: '2026-12-03T07:10:00', exit: '2026-12-03T07:20:00' },
+    { symbol: 'MCL', entry: '2026-12-03T07:50:00', exit: '2026-12-03T07:55:00' },
+  ];
+  assert.equal(guessSymbol('MGCG27_2026-12-03_08-01-00.png', T('2026-12-03T08:01:00'), day), 'MGCG27', 'the name says');
+  assert.equal(guessSymbol('12-3-26 ES.png', T('2026-12-03T07:15:00'), day), 'ES', 'as you wrote it, even with MGC open then');
+  assert.equal(guessSymbol('Screenshot 2026-12-03 071500.png', T('2026-12-03T07:15:00'), day), 'MGC', 'during the trade');
+  assert.equal(guessSymbol('Screenshot 2026-12-03 080500.png', T('2026-12-03T08:05:00'), day), 'MCL', 'nearest');
+  assert.equal(guessSymbol('Screenshot.png', T('2026-12-03T11:00:00'), day), '', 'nothing within an hour');
+});
+
+test('a big pile of pictures is handed out a batch at a time, oldest first', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'shots-'));
+  fs.mkdirSync(path.join(data, 'shots'), { recursive: true });
+  fs.writeFileSync(path.join(data, 'shots', 'inbox.json'), JSON.stringify(Array.from({ length: 25 }, (_, i) => ({ id: `img_${i}`, name: `${i}.png`, takenAt: 1000 + (25 - i), size: 10 }))));
+  const h = createShotsHandler(data, { now: () => 5000 });
+  const call = (url) => new Promise((resolve) => {
+    const req = { method: 'GET', url, setEncoding() {}, on() {} };
+    const res = { setHeader() {}, end(t) { resolve(JSON.parse(t)); } };
+    h(req, res);
+  });
+  const a = await call('/api/shots/inbox?client=pc&limit=10');
+  assert.equal(a.items.length, 10); assert.equal(a.more, 15);
+  assert.equal(a.items[0].id, 'img_24', 'oldest first');
+  const b = await call('/api/shots/inbox?client=phone&limit=10');
+  assert.equal(b.items.length, 10); assert.ok(!b.items.some((x) => a.items.some((y) => y.id === x.id)), 'the next ten, not the claimed ones');
+  h.stop();
+});
+
+test('the instrument in a file name', () => {
+  assert.equal(nameSymbol('12-3-26 ES.png'), 'ES');
+  assert.equal(nameSymbol('11-20-26 NQ.png'), 'NQ');
+  assert.equal(nameSymbol('MNQZ6_1m chart.png'), 'MNQZ6');
+  assert.equal(nameSymbol('Screenshot 2026-12-03 081011.png'), '');
+  assert.equal(nameSymbol('GC long breakout.jpg'), 'GC');
+});
