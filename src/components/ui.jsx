@@ -1,5 +1,5 @@
 import { StatLabel } from './StatInfo';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, ChevronDown, CalendarDays, Check, TrendingUp, TrendingDown, Wallet } from 'lucide-react';
 import { useStore } from '../store/store';
@@ -27,7 +27,12 @@ export function TrendBadge({ value, label, soft = false, suffix = '%' }) {
   );
 }
 
+// Every window opens on top of whatever is already showing — the trade panel, the notes editor, another window — so a
+// window opened from inside one is never behind it. Rendered at the top of the page (not inside the panel that opened
+// it), each newer one a layer higher; toasts (90) and the picture viewer (100) stay above.
+let modalLayer = 0;
 export function Modal({ open, onClose, width = 560, children, className = '' }) {
+  const z = useMemo(() => (open ? 61 + (modalLayer++ % 28) : 0), [open]);
   useEffect(() => {
     if (!open) return;
     const k = (e) => e.key === 'Escape' && onClose?.();
@@ -35,12 +40,13 @@ export function Modal({ open, onClose, width = 560, children, className = '' }) 
     return () => window.removeEventListener('keydown', k);
   }, [open, onClose]);
   if (!open) return null;
-  return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
+  return createPortal(
+    <div className="overlay" style={{ zIndex: z }} onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
       <div className={`modal ${className}`} style={{ maxWidth: width }}>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 export const CloseX = ({ onClick }) => (
