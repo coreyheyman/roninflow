@@ -420,3 +420,12 @@ export function currentTradingDay(from = todayKey()) {
   for (let i = 0; i < 10 && !isTradingDay(keyOf(d)); i++) d.setDate(d.getDate() + 1);
   return keyOf(d);
 }
+
+/** A price as markets quote it: at least two decimals (81.90, not 81.9) and up to five when it has them (6E, averages). */
+export function fmtPx(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || !n) return '—';
+  const r = +n.toFixed(5);
+  const d = (String(r).split('.')[1] || '').length;
+  return r.toLocaleString('en-US', { minimumFractionDigits: Math.max(2, Math.min(d, 5)), maximumFractionDigits: 5 });
+}

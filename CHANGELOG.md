@@ -2,6 +2,11 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+
+- **Imports without commissions (TradingView and others):** TradingView's order history for a broker or prop account (Apex, for one) usually leaves the Commission column blank, so imported P&L came out before fees and didn't match the account. When a file has no commissions, the import screen now asks for your commission per contract per side, takes it off every trade, and remembers it for next time.
+- **Prices show as quoted:** entry and exit prices keep at least two decimals (81.90, not 81.9) and up to five when they have them. The stored numbers were always exact; only the display dropped the trailing zero.
+
 ## 2.2.8
 
 - **Windows always open on top:** the Edit trade window opened from a trade's panel could show up behind the panel and its chart. Every window now opens in front of whatever is already showing, including the trade panel, the full-screen notes editor and other windows.

@@ -5,7 +5,7 @@ import { Trash, Pencil, ImagePlus, Clock, Check, X, Plus, MessageCircle, Chevron
 import { HOST, WindowControls } from './HostWindow';
 import { useStore } from '../store/store';
 import { Modal, ModalHead, Drawer, Money, Stars, Seg, useToast, Confirm, fileToDataUrl } from './ui';
-import { computePnl, fmtDate, fmtTime12, fmtHold, holdSeconds, POINT_VALUE, pad, fmtMoney } from '../lib/stats';
+import { computePnl, fmtDate, fmtTime12, fmtHold, holdSeconds, POINT_VALUE, pad, fmtMoney, fmtPx } from '../lib/stats';
 import { BlockerPicker, LabelListEditor } from './Playbook';
 import { Lightbox } from './Gallery';
 import { shotSrc } from '../lib/shotMatch';
@@ -314,8 +314,8 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
             <div style={{ fontSize: 34, fontWeight: 500, letterSpacing: '-0.03em' }}><Money v={t.pnl} colored /></div>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8 }}>
-            <Stat k={t.fills?.length > 1 ? 'Avg entry' : 'Entry price'} v={t.entryPrice ? +Number(t.entryPrice).toFixed(2) : '—'} />
-            <Stat k={t.fills?.length > 1 ? 'Avg exit' : 'Exit price'} v={t.exitPrice ? +Number(t.exitPrice).toFixed(2) : '—'} />
+            <Stat k={t.fills?.length > 1 ? 'Avg entry' : 'Entry price'} v={fmtPx(t.entryPrice)} />
+            <Stat k={t.fills?.length > 1 ? 'Avg exit' : 'Exit price'} v={fmtPx(t.exitPrice)} />
             <Stat k="Quantity" v={t.fills?.length > 1 ? `${t.qty} (${t.fills.length} fills)` : t.qty} />
             <Stat k="Hold time" v={<span className="row gap6"><Clock size={13} />{fmtHold(holdSeconds(t))}</span>} />
             <Stat k="Fees" v={<Money v={t.fees || 0} />} />

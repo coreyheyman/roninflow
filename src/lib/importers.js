@@ -164,7 +164,10 @@ const sideOf = (v, qty) => {
  * opts: { mode, map, headerRow, dateOrder, shiftHours, multipliers, pnlIncludesFees }
  */
 export function convert(rows, opts) {
-  const { mode, map, headerRow, dateOrder = 'auto', tz = 'local', multipliers = {}, pnlIncludesFees = false } = opts;
+  // feePerSide: commission per contract per side, for files that don't list commissions (TradingView's order history
+  // for a broker account, for one) — used only where a row has none of its own
+  const { mode, map, headerRow, dateOrder = 'auto', tz = 'local', multipliers = {}, pnlIncludesFees = false, feePerSide = 0 } = opts;
+  const extra = Math.max(0, Number(feePerSide) || 0);
   const get = (r, k) => (map[k] === undefined || map[k] === '' ? undefined : r[map[k]]);
   const body = rows.slice(headerRow + 1).filter((r) => r && r.some((c) => String(c).trim() !== ''));
   const errors = [];
@@ -182,7 +185,8 @@ export function convert(rows, opts) {
       const price = toNumber(get(r, 'price'));
       const side = sideOf(get(r, 'side'), rawQty);
       if (!time || !contract || !price || !rawQty || !side) { errors.push(i + headerRow + 2); return; }
-      fills.push({ row: i, account: String(get(r, 'account') ?? '').trim() || 'Imported', contract, root: rootSymbol(contract), time, side, qty: Math.abs(rawQty), price, commission: toNumber(get(r, 'commission')) || 0, id: get(r, 'id') ?? '' });
+      const own = Math.abs(toNumber(get(r, 'commission')) || 0);
+      fills.push({ row: i, account: String(get(r, 'account') ?? '').trim() || 'Imported', contract, root: rootSymbol(contract), time, side, qty: Math.abs(rawQty), price, commission: own || extra * Math.abs(rawQty), id: get(r, 'id') ?? '' });
     });
     const res = fillsToTrades(fills);
     open = res.open;
@@ -213,11 +217,12 @@ export function convert(rows, opts) {
       if (!entry) { errors.push(i + headerRow + 2); return; }
       qty = Math.abs(qty) || 1;
       if (!dir) dir = !Number.isNaN(entryPrice) && !Number.isNaN(exitPrice) && toNumber(get(r, 'pnl')) !== 0 ? Math.sign((exitPrice - entryPrice) * toNumber(get(r, 'pnl'))) || 1 : 1;
-      const fees = Math.abs(toNumber(get(r, 'commission')) || 0);
+      const ownFees = Math.abs(toNumber(get(r, 'commission')) || 0);
+      const fees = ownFees || extra * qty * 2; // none in the file: per side × both sides
       const rawPnl = toNumber(get(r, 'pnl'));
       const m = multOf(root);
       let pnl;
-      if (!Number.isNaN(rawPnl)) pnl = pnlIncludesFees ? rawPnl : rawPnl - fees;
+      if (!Number.isNaN(rawPnl)) pnl = pnlIncludesFees && ownFees ? rawPnl : rawPnl - fees;
       else if (m && !Number.isNaN(entryPrice) && !Number.isNaN(exitPrice)) pnl = (exitPrice - entryPrice) * dir * m * qty - fees;
       else pnl = NaN;
       trades.push({

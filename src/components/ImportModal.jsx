@@ -3,7 +3,7 @@ import { Upload, FileSpreadsheet, Settings2, TriangleExclamationPoint as Triangl
 import { useStore, navigate } from '../store/store';
 import { Modal, ModalHead, Money, useToast } from './ui';
 import { CONNECTORS } from '../lib/connectors';
-import { readFile, detect, convert, MODES, fingerprint, guessInitial, detectAtasWorkbook, convertAtas, standardOffset } from '../lib/importers';
+import { readFile, detect, convert, MODES, fingerprint, guessInitial, detectAtasWorkbook, convertAtas, standardOffset, toNumber } from '../lib/importers';
 import { fmtDate, fmtTime12, fmtMoney } from '../lib/stats';
 import { ShotPicker } from './ShotUpload';
 import { planShots, planSummary, fileShots } from '../lib/shotImport';
@@ -38,6 +38,7 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
   const [tz, setTz] = useState('local');
   const [mults, setMults] = useState({});
   const [pnlIncl, setPnlIncl] = useState(false);
+  const [feeSide, setFeeSide] = useState(() => Number(state.settings.importFeePerSide) || 0); // remembered between imports
   const [acctMap, setAcctMap] = useState({});
   const [replace, setReplace] = useState(true);
   const [reviewed, setReviewed] = useState(false);
@@ -78,13 +79,20 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
 
   const rows = tables && cfg ? tables[cfg.table]?.rows || [] : [];
   const header = rows[cfg?.headerRow] || [];
+  // does the file list commissions? (TradingView's order history for a broker account usually leaves them blank)
+  const fileHasFees = useMemo(() => {
+    if (!cfg || cfg.mode === 'atas') return true;
+    const c = cfg.map?.commission;
+    if (c === undefined || c === '') return false;
+    return rows.slice(cfg.headerRow + 1).some((r) => Math.abs(toNumber(r?.[c])) > 0);
+  }, [rows, cfg]);
   const result = useMemo(() => {
     if (!cfg) return null;
     try {
       if (cfg.mode === 'atas') return convertAtas(tables, { tz, multipliers: mults });
-      return convert(rows, { ...cfg, dateOrder, tz, multipliers: mults, pnlIncludesFees: pnlIncl });
+      return convert(rows, { ...cfg, dateOrder, tz, multipliers: mults, pnlIncludesFees: pnlIncl, feePerSide: fileHasFees ? 0 : feeSide });
     } catch (e) { return { trades: [], open: [], errors: [], rowCount: 0, fatal: e.message }; }
-  }, [tables, rows, cfg, dateOrder, tz, mults, pnlIncl]);
+  }, [tables, rows, cfg, dateOrder, tz, mults, pnlIncl, feeSide, fileHasFees]); // eslint-disable-line react-hooks/exhaustive-deps
   const atasInfo = useMemo(() => (tables ? detectAtasWorkbook(tables) : null), [tables]);
 
   // accounts in file
@@ -155,6 +163,7 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
     const net = plan.trades.reduce((s, t) => s + t.pnl, 0);
     const used = fileAccounts.filter((a) => targetOf(a.raw) !== SKIP).length;
     setSetting('importTz', tz);
+    if (!fileHasFees) setSetting('importFeePerSide', feeSide);
     importBatch({
       newAccounts,
       trades: plan.trades,
@@ -310,6 +319,13 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
             {cfg.mode === 'atas' && (
               <div className="muted" style={{ fontSize: 12, maxWidth: 330, marginTop: 18, lineHeight: 1.45 }}>
                 ATAS exports at the fixed offset set in its settings, without daylight saving. Times are converted to your local clock.
+              </div>
+            )}
+            {cfg.mode !== 'atas' && !fileHasFees && (
+              <div className="field" style={{ width: 300 }}>
+                <label className="label">Commission per contract, each side ($)</label>
+                <input className="input" style={{ height: 34 }} type="number" min="0" step="0.01" value={feeSide || ''} placeholder="0.00" onChange={(e) => setFeeSide(Math.max(0, Number(e.target.value) || 0))} />
+                <span className="muted" style={{ fontSize: 12, marginTop: 4, lineHeight: 1.4 }}>This file has no commissions (TradingView often leaves them out), so P&L would come out before fees. Enter what your broker or prop firm charges per contract, per side, and it's taken off every trade.</span>
               </div>
             )}
             {cfg.mode === 'trades' && cfg.map.pnl !== undefined && cfg.map.commission !== undefined && (
