@@ -2,10 +2,12 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
-## Unreleased
+## 2.2.9
 
 - **Imports without commissions (TradingView and others):** TradingView's order history for a broker or prop account (Apex, for one) usually leaves the Commission column blank, so imported P&L came out before fees and didn't match the account. When a file has no commissions, the import screen now asks for your commission per contract per side, takes it off every trade, and remembers it for next time.
 - **Prices show as quoted:** entry and exit prices keep at least two decimals (81.90, not 81.9) and up to five when they have them. The stored numbers were always exact; only the display dropped the trailing zero.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall in ATAS. If you imported a file without commissions before, delete those trades and import it again with your commission entered.
 
 ## 2.2.8
 
