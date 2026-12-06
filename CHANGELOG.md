@@ -2,12 +2,14 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
-## Unreleased
+## 2.3.0
 
 - **Click a bar to open it:** on the Review page's "P&L by day" chart, a day's bar opens that day's diary in a pop-up. On "P&L by trade" (and the diary's own trade-by-trade chart), a trade's bar opens the trade.
 - **Your stops, targets and orders on the charts:** the Journal Sync add-on now records your working orders as they're placed, moved, filled or cancelled. A trade's chart draws your stop (red) and target (green) at each price they sat at, so you can see where they started and every move you made. Pending entry and scale-in orders show as dashed lines. In Chart Studio's replay the lines play back with the candles: each one appears when the order was placed and stops where it moved, filled or was cancelled.
 - **Trade plans from your orders:** each ATAS trade gets its first stop loss, first take profit and planned R (target distance ÷ stop distance), plus how many times you moved each and whether it was stopped or hit its target. They show in the trade's details. Only trades taken after the add-on update have order history.
 - **Edge blockers on the review cards:** the monthly review's weekly rows, the quarter's month-by-month table and the month cards on the quarterly and yearly reviews show the edge blockers flagged in that period. Hover over a chip for the count and P&L.
+
+**Updating:** restart RoninFlow and reopen the journal. Then reinstall the ATAS add-on (Start menu → RoninFlow → Install platform add-ons → ATAS, or `npm run addon` from source) and restart ATAS so Journal Sync starts recording your orders. Only trades taken after that have stop, target and order history.
 
 ## 2.2.9
 
