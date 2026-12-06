@@ -6,6 +6,8 @@
 //   POST /api/atas/heartbeat  { version, accounts, trades }         ← from ATAS
 //   GET  /api/atas/changes?since=<seq>                             ← from the app
 //   GET  /api/atas/status
+//   POST /api/atas/orders     { events: [...] }                   ← from ATAS: working orders placed / moved / filled / cancelled
+//   GET  /api/atas/orders?from=&to=&account=&symbol=               ← from the app (chart replays, trade plans)
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -40,6 +42,39 @@ export function createAtasHandler(dir = path.resolve('data', 'atas-sync')) {
     req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch (e) { reject(e); } });
     req.on('error', reject);
   });
+  // ---- your working orders over time, a file per (UTC) day: data/atas-sync/orders/YYYY-MM-DD.json ----
+  const ordersDir = path.join(dir, 'orders');
+  const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const days = new Map(); // day → { events, keys: Set, dirty }
+  const loadDay = (day) => {
+    if (days.has(day)) return days.get(day);
+    let events = [];
+    try { events = JSON.parse(fs.readFileSync(path.join(ordersDir, `${day}.json`), 'utf8')); } catch { /* none yet */ }
+    const d = { events, keys: new Set(events.map(evKey)), dirty: false };
+    days.set(day, d);
+    if (days.size > 40) { for (const [k, v] of days) if (!v.dirty && k !== day) { days.delete(k); break; } }
+    return d;
+  };
+  // the same change can arrive twice (the add-on on several charts): kept once
+  function evKey(e) { return [e.id, e.state, e.status, e.price, e.trigger, e.qty, e.unfilled].join('|'); }
+  let ordersTimer = null;
+  const saveOrders = () => {
+    clearTimeout(ordersTimer);
+    ordersTimer = setTimeout(() => {
+      try {
+        fs.mkdirSync(ordersDir, { recursive: true });
+        for (const [day, d] of days) {
+          if (!d.dirty) continue;
+          const f = path.join(ordersDir, `${day}.json`);
+          fs.writeFileSync(f + '.tmp', JSON.stringify(d.events));
+          fs.renameSync(f + '.tmp', f);
+          d.dirty = false;
+        }
+      } catch (e) { console.error('[atas-sync] could not save orders', e.message); }
+    }, 500);
+  };
+  const rootOf = (s) => { const u = String(s || '').toUpperCase().split(/[\s.@:]/)[0]; const m = /^([A-Z0-9]{1,5}?)([FGHJKMNQUVXZ])(\d{1,4})$/.exec(u); return m ? m[1] : u; };
+
   const same = (a, b) => ['account', 'security', 'openTime', 'closeTime', 'openPrice', 'closePrice', 'openVolume', 'pnl', 'commission', 'comment'].every((k) => String(a[k] ?? '') === String(b[k] ?? ''));
 
   return async function atasHandler(req, res, next) {
@@ -67,6 +102,43 @@ export function createAtasHandler(dir = path.resolve('data', 'atas-sync')) {
         if (added || updated) save();
         if (added || updated) console.log(`[atas-sync] +${added} new, ${updated} updated (${Object.keys(db.trades).length} stored)`);
         return send(res, 200, { ok: true, added, updated, stored: Object.keys(db.trades).length });
+      }
+      if (req.method === 'POST' && route === '/orders') {
+        const b = await body(req);
+        let added = 0;
+        for (const e of b.events || []) {
+          if (!e || e.id == null || !Number.isFinite(Number(e.t))) continue;
+          const ev = { id: String(e.id), t: Number(e.t), account: String(e.account || '').trim(), symbol: String(e.symbol || ''), side: e.side === 'buy' ? 'buy' : 'sell', type: String(e.type || ''), state: String(e.state || ''), status: String(e.status || ''), price: Number(e.price) || 0, trigger: Number(e.trigger) || 0, qty: Number(e.qty) || 0, unfilled: Number(e.unfilled) || 0 };
+          const d = loadDay(dayOf(ev.t));
+          const k = evKey(ev);
+          if (d.keys.has(k)) continue;
+          d.keys.add(k); d.events.push(ev); d.dirty = true; added++;
+        }
+        if (added) saveOrders();
+        return send(res, 200, { ok: true, added });
+      }
+      if (req.method === 'GET' && route === '/orders') {
+        const from = Number(url.searchParams.get('from')), to = Number(url.searchParams.get('to'));
+        if (!Number.isFinite(from) || !Number.isFinite(to) || to < from || to - from > 8 * 86400e3) return send(res, 400, { error: 'from and to (ms), up to 8 days apart' });
+        const account = url.searchParams.get('account') || '';
+        const symbol = (url.searchParams.get('symbol') || '').toUpperCase();
+        // from 12 hours earlier, so an order placed before the window but still working when it opens is included
+        const out = [];
+        for (let ms = from - 12 * 3600e3; ms <= to + 86400e3; ms += 86400e3) {
+          for (const e of loadDay(dayOf(ms)).events) {
+            if (e.t < from - 12 * 3600e3 || e.t > to) continue;
+            if (account && e.account !== account) continue;
+            if (symbol && rootOf(e.symbol) !== symbol) continue;
+            out.push(e);
+          }
+        }
+        const seen = new Set();
+        const events = out.filter((e) => { const k = evKey(e) + '|' + e.t; if (seen.has(k)) return false; seen.add(k); return true; }).sort((a, b) => a.t - b.t);
+        // the first day orders were recorded: trades before it have no order history to look at
+        let since = null;
+        try { const files = fs.readdirSync(ordersDir).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort(); if (files.length) since = Date.parse(`${files[0].slice(0, 10)}T00:00:00Z`); } catch { /* none yet */ }
+        for (const [day, d] of days) if (d.events.length) { const ms = Date.parse(`${day}T00:00:00Z`); if (since == null || ms < since) since = ms; }
+        return send(res, 200, { events, since });
       }
       if (req.method === 'POST' && route === '/heartbeat') {
         const b = await body(req);

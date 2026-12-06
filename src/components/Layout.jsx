@@ -31,6 +31,7 @@ import { DayPopupContext, ReviewPopupContext } from '../lib/dayPopup';
 import { DiaryDayModal } from '../views/Diary';
 import { fmtDate, fmtTime12 } from '../lib/stats';
 import { useShotInbox } from '../lib/shotInbox';
+import { usePlanCollector } from '../lib/planCollector';
 import { useRiskEnforceSync } from '../lib/riskEnforce';
 import { IS_VIEWER } from '../lib/shareMode';
 
@@ -85,6 +86,7 @@ export default function Layout({ route, crumbs, children }) {
   const { update, state, storage, dismissStorageNotice, setSetting, markAllRead, markRead, clearNotifications, importState, resetAll, resetDemo } = useStore();
   const replica = useReplicaStatus();
   useRiskEnforceSync(state, !IS_VIEWER && !IS_DEMO && state.accounts.length > 0); // risk rules and tiers for the ATAS add-ons // risk rules for the ATAS add-on
+  usePlanCollector(); // stop / target / planned R for ATAS trades, from the orders the add-on records
   useShotInbox(); // screenshots picked up from your screenshot folder → the right trade or diary day
   const [offlineHidden, setOfflineHidden] = useState(false); // dismissed until the next reload
   const [netOpen, setNetOpen] = useState(false);

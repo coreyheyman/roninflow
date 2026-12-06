@@ -8,6 +8,7 @@ import { ColorRow } from './ThemeStudio';
 import { IS_DEMO, DEMO_CHART_LIB } from '../lib/demoMode';
 import { IS_VIEWER, shareChartLib } from '../lib/shareMode';
 import { ivSec, TIMEFRAMES, SPAN_DAYS, tfLabel, toLocal, barTime, aggregate } from '../lib/bars';
+import { orderSegments, classify, fetchOrders, tradesWindow } from '../lib/orderTrail';
 
 // Candlestick chart of the day with your executions, drawn with TradingView Lightweight Charts™.
 // Candles come from the journal server (/api/candles, cached on your PC); the library is served by it too.
@@ -128,6 +129,55 @@ export function buildExecutions(trades, barTimes, toBar = (u) => toLocal(u), unt
 }
 
 /**
+ * Your working orders as chart lines: each position a stop, target or pending entry sat at, from when it was placed or
+ * moved there to when it moved again, filled or was cancelled — up to `until` (UTC seconds) in a replay.
+ */
+export function orderLines(segs, barTimes, toBar = (u) => toLocal(u), until = Infinity) {
+  if (!barTimes.length) return [];
+  const snap = (t) => {
+    let lo = 0, hi = barTimes.length - 1, ans = barTimes[0];
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (barTimes[mid] <= t) { ans = barTimes[mid]; lo = mid + 1; } else hi = mid - 1; }
+    return ans;
+  };
+  const lastBar = barTimes[barTimes.length - 1];
+  const out = [];
+  for (const sg of segs) {
+    const from = sg.start / 1000;
+    if (from > until || toBar(from) < barTimes[0] - 86400) continue;
+    const endSec = Math.min(sg.end === Infinity ? Infinity : sg.end / 1000, until);
+    const a = snap(toBar(from));
+    let b = endSec === Infinity ? lastBar : snap(toBar(endSec));
+    if (b <= a) { const i = barTimes.indexOf(a); b = barTimes[i + 1] ?? a + 60; } // at least one bar wide
+    out.push({ ...sg, points: [{ time: a, value: sg.price }, { time: b, value: sg.price }] });
+  }
+  return out;
+}
+export const ORDER_STYLE = { sl: { key: 'loss', style: 0 }, tp: { key: 'win', style: 0 }, exit: { key: 'loss', style: 2 }, add: { key: 'buy', style: 2 }, entry: { key: 'buy', style: 2 } };
+
+/** The order lines that belong to these trades: their stops, targets and scale-ins, and the entry orders before them. */
+export function useOrderSegs(trades, sym, focus) {
+  const [events, setEvents] = useState([]);
+  const key = trades.map((t) => t.id).join(',');
+  useEffect(() => {
+    const w = tradesWindow(trades);
+    if (!w || IS_DEMO || IS_VIEWER || !trades.length) { setEvents([]); return undefined; }
+    let alive = true;
+    // one account: copy-traded accounts would draw the same lines several times
+    const counts = new Map();
+    for (const t of trades) counts.set(t.accountId, (counts.get(t.accountId) || 0) + 1);
+    const account = focus?.accountId || [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+    fetchOrders({ ...w, account, symbol: sym }).then((ev) => alive && setEvents(ev)).catch(() => {});
+    return () => { alive = false; };
+  }, [key, sym]); // eslint-disable-line react-hooks/exhaustive-deps
+  return useMemo(() => {
+    const all = classify(orderSegments(events), trades);
+    if (!focus) return all;
+    const at = Date.parse(focus.entry);
+    return all.filter((sg) => sg.tradeId === focus.id || (sg.role === 'entry' && sg.start <= at + 1000 && sg.end >= at - 30 * 60e3));
+  }, [events, trades, focus]);
+}
+
+/**
  * Symbol tabs that never get cut off: as many chips as fit, then a "+N" menu with the rest. The symbol you're on is
  * always one of the chips shown.
  */
@@ -239,6 +289,7 @@ export default function ExecChart({ date: dateProp, trades: tradesProp, onOpenTr
   }, [sym, date, isToday, nonce, span]);
 
   const symTrades = useMemo(() => trades.filter((t) => t.symbol === sym), [trades, sym]);
+  const orderSegs = useOrderSegs(symTrades, sym, focus);
 
   // chart
   useEffect(() => {
@@ -279,6 +330,15 @@ export default function ExecChart({ date: dateProp, trades: tradesProp, onOpenTr
           priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, pointMarkersVisible: false,
         });
         s.setData(ln.points);
+      }
+      // your stop, target and entry orders, where they sat and for how long
+      for (const ol of orderLines(orderSegs, barTimes, toBar)) {
+        const st = ORDER_STYLE[ol.role] || ORDER_STYLE.entry;
+        const s = chart.addSeries(LW.LineSeries, {
+          color: alpha(ol.role === 'entry' && ol.side === 'sell' ? c.sell : c[st.key], ol.role === 'sl' || ol.role === 'tp' ? 0.9 : 0.6), lineWidth: ol.role === 'sl' || ol.role === 'tp' ? 2 : 1, lineStyle: st.style,
+          priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, pointMarkersVisible: false,
+        });
+        s.setData(ol.points);
       }
       LW.createSeriesMarkers(series, ex.markers.map((m) => ({
         time: m.time,
@@ -369,7 +429,7 @@ export default function ExecChart({ date: dateProp, trades: tradesProp, onOpenTr
       }
       chartRef.current = null;
     };
-  }, [rec, symTrades, themeKey, sym, isToday, date, tf, span]);
+  }, [rec, symTrades, themeKey, sym, isToday, date, tf, span, orderSegs]);
 
   if (!symbols.length) return null;
   const old = rec.status === 'ok' && rec.interval && rec.interval !== '1m';
@@ -408,6 +468,8 @@ export default function ExecChart({ date: dateProp, trades: tradesProp, onOpenTr
       <div className="ec-foot">
         <span className="row gap6"><i className="ec-dot" style={{ background: legendColors.buy }} /> Buy</span>
         <span className="row gap6"><i className="ec-dot" style={{ background: legendColors.sell }} /> Sell</span>
+        {orderSegs.some((x) => x.role === 'sl') && <span className="row gap6"><i className="ec-bar" style={{ background: legendColors.loss }} /> Stop</span>}
+        {orderSegs.some((x) => x.role === 'tp') && <span className="row gap6"><i className="ec-bar" style={{ background: legendColors.win }} /> Target</span>}
         {!focus && <span className="muted">{symTrades.length} trade{symTrades.length === 1 ? '' : 's'} · {wins} won · <span className={net >= 0 ? 'pos' : 'neg'}>{state.settings.privacy ? '•••' : fmtMoney(net, { sign: true })}</span></span>}
         <span className="grow" />
         {rec.status === 'ok' && rec.source && (

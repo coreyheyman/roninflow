@@ -701,6 +701,9 @@ code { font-size: 12px; background: var(--card-3); padding: 1px 4px; border-radi
 .rv-note b { color: var(--fg); font-weight: 500; margin-right: 6px; }
 .rv-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 13.5px; }
 .rv-row:hover { color: var(--primary); }
+.rv-blk { display: inline-flex; gap: 4px; flex-wrap: wrap; align-items: center; min-width: 0; }
+.rv-blk .badge { font-size: 11px; padding: 1px 6px; white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.rv-month-blk { margin-top: 8px; font-size: 11.5px; }
 
 /* week strip */
 .rv-week { display: grid; grid-template-columns: repeat(calc(var(--n) - 1), minmax(0, 1fr)) minmax(0, 0.8fr); }
@@ -1285,6 +1288,7 @@ div:hover > .shot-ask, .shot-ask:focus { opacity: 1; }
 .ec-sym { color: var(--fg); font-weight: 600; font-size: 12.5px; }
 .ec-msg { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; padding: 20px; background: var(--panel); font-size: 13px; }
 .ec-foot { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; margin-top: 10px; }
+.ec-bar { display: inline-block; width: 12px; height: 2px; border-radius: 1px; }
 .ec-dot { display: inline-block; width: 8px; height: 8px; border-radius: var(--r-sm); }
 .ec-presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .ec-preset { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border: 1px solid var(--border-2); border-radius: var(--r); background: var(--card); color: var(--fg-2); }

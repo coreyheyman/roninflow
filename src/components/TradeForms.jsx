@@ -320,6 +320,11 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
             <Stat k="Hold time" v={<span className="row gap6"><Clock size={13} />{fmtHold(holdSeconds(t))}</span>} />
             <Stat k="Fees" v={<Money v={t.fees || 0} />} />
             <Stat k="Account" v={<span className="truncate" style={{ display: 'block' }}>{acct?.name || t.accountId}</span>} />
+            {t.plan && <>
+              <Stat k="Stop loss" v={t.plan.sl0 == null ? <span className="muted2">None</span> : <span title={t.plan.slMoves ? `First placed at ${fmtPx(t.plan.sl0)}, moved ${t.plan.slMoves}× to ${fmtPx(t.plan.slLast)}` : 'Where you placed your stop'}>{fmtPx(t.plan.sl0)}{t.plan.slMoves > 0 && <span className="muted" style={{ fontSize: 11.5 }}> → {fmtPx(t.plan.slLast)} ({t.plan.slMoves}×)</span>}</span>} />
+              <Stat k="Take profit" v={t.plan.tp0 == null ? <span className="muted2">None</span> : <span title={t.plan.tpMoves ? `First placed at ${fmtPx(t.plan.tp0)}, moved ${t.plan.tpMoves}× to ${fmtPx(t.plan.tpLast)}` : 'Where you placed your target'}>{fmtPx(t.plan.tp0)}{t.plan.tpMoves > 0 && <span className="muted" style={{ fontSize: 11.5 }}> → {fmtPx(t.plan.tpLast)} ({t.plan.tpMoves}×)</span>}</span>} />
+              <Stat k="Planned R" v={t.plan.plannedR == null ? <span className="muted2">—</span> : <span title={`Target distance ÷ stop distance from your entry${t.plan.riskPts ? ` (risk ${fmtPx(t.plan.riskPts)} pts)` : ''}. ${t.plan.stopped ? 'Stopped out.' : t.plan.target ? 'Target hit.' : ''}`}>{t.plan.plannedR}R{t.plan.stopped ? <span className="neg" style={{ fontSize: 11.5 }}> · stopped</span> : t.plan.target ? <span className="pos" style={{ fontSize: 11.5 }}> · target</span> : null}</span>} />
+            </>}
           </div>
           {t.entry && t.exit && t.symbol && !wide && !embed && <ExecChart focus={t} />}
           {t.fills?.length > 1 && (

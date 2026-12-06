@@ -233,7 +233,7 @@ function handle(req, res) {
       // without the token the ATAS add-on may only post from this computer
       if (!loopback && addonRoute) { res.statusCode = 403; return res.end(); }
     }
-    if (isReplica && (req.url.startsWith('/api/atas/trades') || req.url.startsWith('/api/atas/heartbeat') || req.url.startsWith('/api/atas/reset') || (req.url.startsWith('/api/net/') && !req.url.startsWith('/api/net/status')))) { res.statusCode = 403; return res.end(); }
+    if (isReplica && (req.url.startsWith('/api/atas/trades') || (req.url.startsWith('/api/atas/orders') && req.method === 'POST') || req.url.startsWith('/api/atas/heartbeat') || req.url.startsWith('/api/atas/reset') || (req.url.startsWith('/api/net/') && !req.url.startsWith('/api/net/status')))) { res.statusCode = 403; return res.end(); }
 
     if (req.url.startsWith('/api/data')) return dataApi(req, res, null, ctx);
     if (req.url.startsWith('/api/net')) return netApi(req, res, null, ctx);

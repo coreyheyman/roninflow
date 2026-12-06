@@ -265,6 +265,7 @@ function MonthCard({ year, month, trades, dayMap, variant }) {
         ) : <span className="muted2" style={{ fontSize: 12 }}>No trades</span>}
       </div>
       <MonthCal year={year} month={month} dayMap={dayMap} variant={variant} />
+      {m.count > 0 && <div className="rv-month-blk"><BlockerChips trades={trades} max={variant === 'heat' ? 1 : 3} empty={<span className="muted2">No edge blockers</span>} /></div>}
     </div>
   );
 }
@@ -442,6 +443,30 @@ function WeekDays({ period, dayMap }) {
   );
 }
 
+/** Edge blockers flagged on these trades, worst P&L first: [name, { n, pnl }]. */
+function tallyBlockers(trades) {
+  const out = {};
+  for (const t of trades) for (const b of t.blockers || []) { (out[b] ||= { n: 0, pnl: 0 }); out[b].n++; out[b].pnl += Number(t.pnl) || 0; }
+  return Object.entries(out).sort((a, b) => a[1].pnl - b[1].pnl || b[1].n - a[1].n);
+}
+
+/** Compact chips for the edge blockers in a period (the worst `max`, then "+n more"). */
+function BlockerChips({ trades, max = 2, empty = null }) {
+  const { state } = useStore();
+  const bl = useMemo(() => tallyBlockers(trades), [trades]);
+  if (!bl.length) return empty;
+  const fmt = (v) => (state.settings.privacy ? '•••' : money0(v));
+  const rest = bl.slice(max);
+  return (
+    <span className="rv-blk">
+      {bl.slice(0, max).map(([b, c]) => (
+        <span key={b} className="badge neg-soft" title={`${b}: ${c.n} trade${c.n === 1 ? '' : 's'} flagged · ${fmt(c.pnl)}`}>{b}{c.n > 1 ? ` ×${c.n}` : ''}</span>
+      ))}
+      {rest.length > 0 && <span className="badge muted" title={rest.map(([b, c]) => `${b} ×${c.n} · ${fmt(c.pnl)}`).join('\n')}>+{rest.length}</span>}
+    </span>
+  );
+}
+
 function WeekDiary({ period, trades }) {
   const { state } = useStore();
   const openDay = useOpenDay();
@@ -555,7 +580,7 @@ function Monthly({ period, trades }) {
             const net = wt.reduce((s, t) => s + t.pnl, 0);
             return (
               <RevLink key={p.id} p={p} className="rv-row">
-                <span className="grow">{p.label}</span>
+                <span className="grow row gap8 wrap" style={{ minWidth: 0 }}>{p.label}<BlockerChips trades={wt} /></span>
                 {wt.length > 0 && <b className={tone.money(net)} style={{ fontWeight: 500 }}><Private>{money0(net)}</Private></b>}
                 <StatusBadge status={st} small />
                 <ArrowRight size={14} className="muted" />
@@ -738,7 +763,7 @@ function Quarterly({ period, trades, allTrades }) {
         <div className="panel" style={{ padding: 18 }}>
           <div className="card-title" style={{ marginBottom: 10 }}>Month by month</div>
           <table className="rv-table">
-            <thead><tr><th>Month</th><th>P&L</th><th>Win</th><th>PF</th><th>PR</th><th>ROMAD</th><th>Review</th></tr></thead>
+            <thead><tr><th>Month</th><th>P&L</th><th>Win</th><th>PF</th><th>PR</th><th>ROMAD</th><th>Blockers</th><th>Review</th></tr></thead>
             <tbody>
               {months.map((p) => <MonthRow key={p.id} p={p} trades={trades.filter((t) => inPeriod(t, p))} status={reviewStatus(state.reviews?.[reviewKey(p)], p, new Date(), trades.some((t) => inPeriod(t, p)))} />)}
             </tbody>
@@ -763,6 +788,7 @@ function MonthRow({ p, trades, status, label }) {
       <td className={m.count ? tone.pf(m.profitFactor) : ''}>{m.count ? pfText(m.profitFactor) : '—'}</td>
       <td className={m.count ? tone.pr(m.perfRatio) : ''}>{m.count ? ratioText(m.perfRatio) : '—'}</td>
       <td className={m.count ? tone.romad(m.romad) : ''}>{m.count ? ratioText(m.romad) : '—'}</td>
+      <td><BlockerChips trades={trades} max={1} empty={<span className="muted2">—</span>} /></td>
       <td><StatusBadge status={status} small /></td>
     </tr>
   );

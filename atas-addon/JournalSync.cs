@@ -39,6 +39,9 @@ namespace TradeJournal
         private DateTime _lastFullSync = DateTime.MinValue;
         private bool _fullSyncRequested = true;
         private readonly List<double[]> _bars = new();   // finished candles waiting to be sent (price data for charts)
+        private readonly List<object> _orderEvents = new();                 // working-order changes waiting to be sent
+        private readonly Dictionary<string, string> _orderSeen = new();    // each order's last state, so only changes are sent
+        private bool _ordersPrimed;                                         // the orders already working when the add-on started
         private DateTime _lastBarTime = DateTime.MinValue;
         // every finished candle on this chart, by time — sent in full only when RoninFlow asks (history for backtests)
         private readonly Dictionary<long, double[]> _allBars = new();
@@ -103,6 +106,72 @@ namespace TradeJournal
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
             Task.Run(() => SenderLoop(token), token);
+        }
+
+        // ---- your working orders: every placement, move, fill and cancel, so the journal can replay where your stop and
+        // target sat (and how they moved) and work out each trade's plan ----
+        protected override void OnNewOrder(Order order) => RecordOrder(order);
+
+        protected override void OnOrderChanged(Order order) => RecordOrder(order);
+
+        private static string Prop(object o, string name)
+        {
+            try { return o.GetType().GetProperty(name)?.GetValue(o)?.ToString() ?? ""; } catch { return ""; }
+        }
+
+        private void RecordOrder(Order? o)
+        {
+            try
+            {
+                if (o == null) return;
+                var id = Prop(o, "ExtId");
+                if (string.IsNullOrEmpty(id)) id = Prop(o, "Id");
+                if (string.IsNullOrEmpty(id)) return;
+                var state = o.State.ToString();
+                var status = Prop(o, "Status");
+                var sig = $"{state}|{status}|{o.Price}|{o.TriggerPrice}|{o.QuantityToFill}|{o.Unfilled}";
+                lock (_lock)
+                {
+                    if (_orderSeen.TryGetValue(id, out var prev) && prev == sig) return;
+                    _orderSeen[id] = sig;
+                    if (_orderSeen.Count > 20000) _orderSeen.Clear();
+                    _orderEvents.Add(new
+                    {
+                        id,
+                        t = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                        account = o.AccountID ?? o.Portfolio?.AccountID ?? "",
+                        symbol = o.Security?.Code ?? "",
+                        side = o.Direction == OrderDirections.Buy ? "buy" : "sell",
+                        type = o.Type.ToString(),
+                        state,
+                        status,
+                        price = o.Price,
+                        trigger = o.TriggerPrice,
+                        qty = o.QuantityToFill,
+                        unfilled = o.Unfilled,
+                    });
+                    if (_orderEvents.Count > 50000) _orderEvents.RemoveRange(0, 10000); // journal away for a long time
+                }
+            }
+            catch
+            {
+                // never let this affect trading
+            }
+        }
+
+        /// <summary>The orders already working when the add-on starts (placed before it was running).</summary>
+        private void PrimeOrders()
+        {
+            if (_ordersPrimed) return;
+            try
+            {
+                var core = RiskEnforcer.TradingCore(this);
+                if (core == null) return;
+                _ordersPrimed = true;
+                foreach (var o in core.Orders.Where(o => o != null && o.State == OrderStates.Active).ToList())
+                    RecordOrder(o);
+            }
+            catch { }
         }
 
         protected override void OnDispose()
@@ -252,6 +321,22 @@ namespace TradeJournal
                     {
                         lock (_lock)
                             _bars.InsertRange(0, bars); // journal offline: keep and retry
+                    }
+
+                    PrimeOrders();
+                    List<object> orderEvents;
+                    lock (_lock)
+                    {
+                        orderEvents = new List<object>(_orderEvents);
+                        _orderEvents.Clear();
+                    }
+                    if (orderEvents.Count > 0)
+                    {
+                        var sent = true;
+                        for (var i = 0; i < orderEvents.Count && sent; i += 2000)
+                            sent = await Post("orders", new { events = orderEvents.Skip(i).Take(2000).ToArray() }, token);
+                        if (!sent)
+                            lock (_lock) _orderEvents.InsertRange(0, orderEvents); // journal offline: keep and retry
                     }
 
                     if (SendHistory && DateTime.UtcNow - _lastHistoryAsk > TimeSpan.FromSeconds(30))

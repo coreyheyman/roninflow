@@ -18,7 +18,7 @@ import { saveImage } from '../lib/imageStore';
 import { ivSec, TIMEFRAMES, SPAN_DAYS, tfLabel, barTime, aggregate, sessionStart, fromLocal, toLocal } from '../lib/bars';
 import { volumeProfile, sessionsIn } from '../lib/volprofile';
 import { sma, ema, vwap, bollinger, rsi, macd } from '../lib/indicators';
-import { loadLib, chartColors, buildExecutions, TICKS, rootOf, decimals, alpha, ChartColors } from './ExecChart';
+import { loadLib, chartColors, buildExecutions, TICKS, rootOf, decimals, alpha, ChartColors, orderLines, ORDER_STYLE, useOrderSegs } from './ExecChart';
 import Range from './Range';
 import { store, GROUP_DIST, GROUP_KEY, GROUP_DEFAULT, strokeSmooth, joinsGroup } from '../lib/ink';
 import { marketOrder, flatten, stepOrders, toTrade, posQty, posAvg, openPnl, nextWeekday, localIso as localIsoOf } from '../lib/backtest';
@@ -568,6 +568,10 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
   const srcIv = ivSec(rec.interval || '1m');
   const iv = Math.max(ivSec(tf), srcIv);
   const symTrades = useMemo(() => trades.filter((t) => t.symbol === sym), [trades, sym]);
+  // your stop / target / entry orders over time (drawn as the replay reaches them)
+  const orderSegs = useOrderSegs(symTrades, sym, null);
+  const orderSegsRef = useRef(orderSegs);
+  orderSegsRef.current = orderSegs;
   const symTradesRef = useRef(symTrades);
   symTradesRef.current = symTrades;
 
@@ -867,7 +871,7 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
       const allEx = buildExecutions(symTrades, aggregate(rows, iv).map((x) => x.time), toBar);
       const lineFor = (ln) => line(alpha(ln.pnl >= 0 ? c.win : c.loss, 0.85), 0, { lineStyle: 2, pointMarkersVisible: false });
       const lines = new Map(allEx.lines.map((ln) => [ln.id, lineFor(ln)]));
-      api.current = { chart, series, inds, markers, lines, lineFor, iv, toBar, c, bars: [], barTimes: [], allEx };
+      api.current = { chart, series, inds, markers, lines, lineFor, iv, toBar, c, bars: [], barTimes: [], allEx, mkLine: line, orderSeries: new Map() };
       render();
       const fit = () => {
         const a = api.current;
@@ -974,6 +978,26 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
     const shown = new Map(ex.lines.map((ln) => [ln.id, ln.points]));
     for (const ln of ex.lines) if (!a.lines.has(ln.id) && a.lineFor) a.lines.set(ln.id, a.lineFor(ln));
     for (const [id, s] of a.lines) { const pts = shown.get(id) || []; if ((s.__n || 0) !== pts.length) { s.setData(pts); s.__n = pts.length; } }
+    // your orders as they stood at this point of the replay: a line appears when it was placed and stops where it moved,
+    // filled or was cancelled
+    if (a.mkLine) {
+      const ols = showExec ? orderLines(orderSegsRef.current, a.barTimes, a.toBar, until) : [];
+      const want = new Set();
+      for (const ol of ols) {
+        const k = `${ol.id}|${ol.start}`;
+        want.add(k);
+        let ser = a.orderSeries.get(k);
+        if (!ser) {
+          const st = ORDER_STYLE[ol.role] || ORDER_STYLE.entry;
+          const key = ol.role === 'entry' && ol.side === 'sell' ? 'sell' : st.key;
+          ser = a.mkLine(alpha(a.c[key], ol.role === 'sl' || ol.role === 'tp' ? 0.9 : 0.6), 0, { lineWidth: ol.role === 'sl' || ol.role === 'tp' ? 2 : 1, lineStyle: st.style, pointMarkersVisible: false });
+          a.orderSeries.set(k, ser);
+        }
+        const sig = `${ol.points[0].time}|${ol.points[1].time}`;
+        if (ser.__sig !== sig) { ser.setData(ol.points); ser.__sig = sig; }
+      }
+      for (const [k, ser] of a.orderSeries) if (!want.has(k) && ser.__sig) { ser.setData([]); ser.__sig = ''; }
+    }
     drawPosLines();
     a.showOhlc?.(bars[bars.length - 1]);
   }
@@ -997,7 +1021,7 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
   }
   const renderRef = useRef(render);
   renderRef.current = render;
-  useEffect(() => { renderRef.current(); }, [replay.idx, replay.mode, replay.sub]);
+  useEffect(() => { renderRef.current(); }, [replay.idx, replay.mode, replay.sub, orderSegs]);
 
   // earlier days arrived: rows moved along by `added`, so the replay position follows and the view stays put
   useEffect(() => {
