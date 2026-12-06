@@ -43,7 +43,8 @@ const linePath = (pts) => pts.map((p, i) => `${i ? 'L' : 'M'}${p[0]},${p[1]}`).j
 /** `guides`: reference lines, e.g. a profit target or a max-loss floor:
  *    [{ label, value: number | number[] (one per data point, drawn as steps), tone: 'pos' | 'neg' | 'warn', start? }]
  *  A per-point line's value for a point is what applied during the stretch leading up to that point. */
-export function PnlChart({ data, mode = 'area', height = 300, smooth = false, compact = false, yFmt, xLabels = 8, padLeft = 56, showZero = true, startAtZero = true, dotted = true, base: base0 = 0, guides: guides0 }) {
+// onPick(datum, index): a click on a point/bar (the bars open that day's diary or that trade)
+export function PnlChart({ data, mode = 'area', height = 300, smooth = false, compact = false, yFmt, xLabels = 8, padLeft = 56, showZero = true, startAtZero = true, dotted = true, base: base0 = 0, guides: guides0, onPick }) {
   const [ref, { w }] = useSize();
   const [hover, setHover] = useState(null);
   const tipRef = useRef(null);
@@ -114,7 +115,7 @@ export function PnlChart({ data, mode = 'area', height = 300, smooth = false, co
   return (
     <div ref={ref} style={{ position: 'relative', width: '100%', height: H }}>
       {w > 0 && (
-        <svg width={width} height={H} onMouseMove={compact ? undefined : onMove} onMouseLeave={() => setHover(null)} style={{ display: 'block', overflow: 'visible' }}>
+        <svg width={width} height={H} onMouseMove={compact ? undefined : onMove} onMouseLeave={() => setHover(null)} onClick={onPick && !compact ? () => { if (hover !== null && data[hover]) onPick(data[hover], hover); } : undefined} style={{ display: 'block', overflow: 'visible', cursor: onPick && hover !== null ? 'pointer' : undefined }}>
           <defs>
             <clipPath id={`${g}up`}><rect x={0} y={0} width={width} height={Math.max(0, zy)} /></clipPath>
             <clipPath id={`${g}dn`}><rect x={0} y={zy} width={width} height={Math.max(0, H - zy)} /></clipPath>

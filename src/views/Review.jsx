@@ -6,6 +6,7 @@ import { AccountPicker, Fit, Seg, Private, Modal, ModalHead, useToast } from '..
 import { PnlChart, MarkerScale } from '../components/Charts';
 import { playbookOf, regimeGroups } from '../lib/playbook';
 import { DiaryDayModal } from './Diary';
+import { TradeDrawer } from '../components/TradeForms';
 import { StatLabel } from '../components/StatInfo';
 import { statKey } from '../lib/statInfo';
 import { useOpenReview as useGlobalOpenReview } from '../lib/dayPopup';
@@ -15,7 +16,7 @@ import ReviewShare from '../components/ReviewShare';
 import { periodBalanceGap } from '../lib/balance';
 
 /** Opens a day's diary in a pop-up on top of the review page. */
-const OpenDay = createContext(() => {});
+const OpenDay = createContext((date) => navigate(`diary/${date}`)); // outside the Review page: the diary itself
 const useOpenDay = () => useContext(OpenDay);
 /** Opens another period's review in a pop-up (null outside the Review page). */
 const OpenReview = createContext(null);
@@ -274,13 +275,17 @@ function EquityPanel({ trades, title = 'Equity curve', height = 240 }) {
   const priv = state.settings.privacy;
   const curve = useMemo(() => equityCurve(trades), [trades]);
   const area = useMemo(() => curve.map((c) => ({ label: fmtShortDate(c.x), y: c.y, tip: `${fmtDate(c.x)} · ${fmtTime12(c.x)} · ${c.t.symbol} ${fmtMoney(c.t.pnl, { sign: true })}` })), [curve]);
-  const days = useMemo(() => [...groupByDay(trades)].reverse().map((d) => ({ label: fmtShortDate(d.date), y: d.net, tip: `${WEEKDAYS[toDate(d.date).getDay()]}, ${fmtDate(d.date)} · ${d.count} trade${d.count === 1 ? '' : 's'}` })), [trades]);
+  const days = useMemo(() => [...groupByDay(trades)].reverse().map((d) => ({ label: fmtShortDate(d.date), y: d.net, date: d.date, tip: `${WEEKDAYS[toDate(d.date).getDay()]}, ${fmtDate(d.date)} · ${d.count} trade${d.count === 1 ? '' : 's'} · click for the diary` })), [trades]);
   // one bar per trade, in the order they were taken
   const perTrade = useMemo(() => [...trades].sort((a, b) => String(a.entry).localeCompare(String(b.entry))).map((t, i) => ({
-    label: `${fmtShortDate(t.entry)} #${i + 1}`, y: Number(t.pnl) || 0,
-    tip: `${fmtDate(t.entry)} · ${fmtTime12(t.entry)} · ${t.direction} ${t.symbol}${t.qty > 1 ? ` ×${t.qty}` : ''} · ${fmtMoney(t.pnl, { sign: true })}`,
+    label: `${fmtShortDate(t.entry)} #${i + 1}`, y: Number(t.pnl) || 0, trade: t,
+    tip: `${fmtDate(t.entry)} · ${fmtTime12(t.entry)} · ${t.direction} ${t.symbol}${t.qty > 1 ? ` ×${t.qty}` : ''} · ${fmtMoney(t.pnl, { sign: true })} · click to open`,
   })), [trades]);
   const yFmt = (v) => (priv ? '•••' : fmtMoney(v, { dp: 0, raw: true }));
+  const [openTrade, setOpenTrade] = useState(null);
+  const openDay = useOpenDay();
+  const pickDay = (d) => d?.date && openDay(String(d.date).slice(0, 10)); // that day's diary, in a pop-up over the review
+  const pickTrade = (d) => d?.trade && setOpenTrade(d.trade);                        // that trade
   const heading = mode === 'bar' ? title.replace(/equity curve/i, 'P&L by day') : mode === 'trade' ? title.replace(/equity curve/i, 'P&L by trade') : title;
   return (
     <div className="panel" style={{ padding: 18 }}>
@@ -289,9 +294,10 @@ function EquityPanel({ trades, title = 'Equity curve', height = 240 }) {
         <Seg icon value={mode} onChange={(v) => setSetting('reviewChart', v)} options={[{ value: 'area', icon: ChartArea, title: 'Equity curve' }, { value: 'bar', icon: ChartColumn, title: 'P&L by day' }, { value: 'trade', icon: ChartColumnStacked, title: 'P&L by trade' }]} />
       </div>
       {!trades.length ? <div className="empty" style={{ padding: 30 }}>No trades in this period.</div>
-        : mode === 'bar' ? <PnlChart data={days} mode="bar" height={height} xLabels={7} yFmt={yFmt} />
-        : mode === 'trade' ? <PnlChart data={perTrade} mode="bar" height={height} xLabels={6} yFmt={yFmt} />
+        : mode === 'bar' ? <PnlChart data={days} mode="bar" height={height} xLabels={7} yFmt={yFmt} onPick={pickDay} />
+        : mode === 'trade' ? <PnlChart data={perTrade} mode="bar" height={height} xLabels={6} yFmt={yFmt} onPick={pickTrade} />
         : <PnlChart data={area} smooth height={height} xLabels={6} yFmt={yFmt} />}
+      {openTrade && <TradeDrawer trade={state.trades.find((t) => t.id === openTrade.id) || openTrade} onClose={() => setOpenTrade(null)} />}
     </div>
   );
 }

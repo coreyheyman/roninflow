@@ -2,6 +2,10 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+
+- **Click a bar to open it:** on the Review page's "P&L by day" chart, a day's bar opens that day's diary in a pop-up. On "P&L by trade" (and the diary's own trade-by-trade chart), a trade's bar opens the trade.
+
 ## 2.2.9
 
 - **Imports without commissions (TradingView and others):** TradingView's order history for a broker or prop account (Apex, for one) usually leaves the Commission column blank, so imported P&L came out before fees and didn't match the account. When a file has no commissions, the import screen now asks for your commission per contract per side, takes it off every trade, and remembers it for next time.

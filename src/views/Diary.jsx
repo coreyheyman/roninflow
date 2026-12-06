@@ -23,7 +23,7 @@ import { buildReviewContext } from '../lib/coach';
 
 /** One bar per trade (in the order they were taken). */
 function tradeBars(d) {
-  return [...d.trades].sort((a, b) => a.entry.localeCompare(b.entry)).map((t) => ({ label: fmtTime24(t.entry), y: t.pnl, tip: `${fmtTime12(t.entry)} · ${t.symbol} ${t.direction}` }));
+  return [...d.trades].sort((a, b) => a.entry.localeCompare(b.entry)).map((t) => ({ label: fmtTime24(t.entry), y: t.pnl, trade: t, tip: `${fmtTime12(t.entry)} · ${t.symbol} ${t.direction} · click to open` }));
 }
 
 function dayChart(d) {
@@ -358,7 +358,7 @@ function DayPage({ date, embedded = false, onDate, onClose }) {
                 <Seg icon value={barView ? 'bar' : 'area'} onChange={(v) => setSetting('diaryChart', v)} options={[{ value: 'area', icon: ChartArea, title: 'Cumulative P&L' }, { value: 'bar', icon: ChartColumn, title: 'Trade by trade' }]} />
               </div>
               {barView
-                ? <PnlChart data={tradeBars(d)} mode="bar" height={280} xLabels={10} yFmt={(v) => (priv ? '•••' : fmtMoney(v, { dp: 0, raw: true }))} />
+                ? <PnlChart data={tradeBars(d)} mode="bar" height={280} xLabels={10} yFmt={(v) => (priv ? '•••' : fmtMoney(v, { dp: 0, raw: true }))} onPick={(b) => b.trade && setOpen(b.trade)} />
                 : <PnlChart data={dayChart(d)} smooth height={280} xLabels={10} yFmt={(v) => (priv ? '•••' : fmtMoney(v, { dp: 0, raw: true }))} />}
             </div>
             <div className="panel" style={{ padding: 0, overflow: 'auto', maxHeight: 360 }}>
