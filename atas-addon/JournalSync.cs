@@ -114,7 +114,7 @@ namespace TradeJournal
 
         protected override void OnOrderChanged(Order order) => RecordOrder(order);
 
-        private static string Prop(object o, string name)
+        private static string PropText(object o, string name)
         {
             try { return o.GetType().GetProperty(name)?.GetValue(o)?.ToString() ?? ""; } catch { return ""; }
         }
@@ -124,11 +124,11 @@ namespace TradeJournal
             try
             {
                 if (o == null) return;
-                var id = Prop(o, "ExtId");
-                if (string.IsNullOrEmpty(id)) id = Prop(o, "Id");
+                var id = PropText(o, "ExtId");
+                if (string.IsNullOrEmpty(id)) id = PropText(o, "Id");
                 if (string.IsNullOrEmpty(id)) return;
                 var state = o.State.ToString();
-                var status = Prop(o, "Status");
+                var status = PropText(o, "Status");
                 var sig = $"{state}|{status}|{o.Price}|{o.TriggerPrice}|{o.QuantityToFill}|{o.Unfilled}";
                 lock (_lock)
                 {
@@ -167,8 +167,9 @@ namespace TradeJournal
             {
                 var core = RiskEnforcer.TradingCore(this);
                 if (core == null) return;
+                var working = core.Orders.Where(o => o != null && o.State == OrderStates.Active).ToList();
                 _ordersPrimed = true;
-                foreach (var o in core.Orders.Where(o => o != null && o.State == OrderStates.Active).ToList())
+                foreach (var o in working)
                     RecordOrder(o);
             }
             catch { }
