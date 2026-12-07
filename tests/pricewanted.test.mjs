@@ -221,14 +221,16 @@ test('a backtest can ask the add-ons for any day: the front-month contract goes 
 });
 
 test('history download: weeks newest first with the right contracts, roll days twice, stops at the start of the data, back-adjusted series', () => {
+  const nowMs = Date.parse('2026-11-16T20:00:00Z');
+  const now = Math.floor(nowMs / 1000);
   const { h } = setup({ trades: [{ symbol: 'MNQ', contract: 'MNQ 12-26', source: 'ninjatrader', entry: '2026-11-13T06:40:00' }] });
-  const job = h.history.start('MNQ', TZ);
+  const job = h.history.start('MNQ', TZ, nowMs);
   assert.equal(job.source, 'ninjatrader');
   const cutoff = Date.parse('2026-08-01T00:00:00Z') / 1000; // pretend the platform has data from August on
   const seen = new Set();
   let rounds = 0;
   for (; rounds < 200 && h.history.jobs().MNQ.status === 'running'; rounds++) {
-    const items = h.wanted('ninjatrader', { tz: TZ });
+    const items = h.wanted('ninjatrader', { tz: TZ, now });
     if (!items.length) break;
     for (const it of items) {
       seen.add(`${it.symbol}|${it.contract}`);

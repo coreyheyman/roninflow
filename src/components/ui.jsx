@@ -1,5 +1,5 @@
 import { StatLabel } from './StatInfo';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, ChevronDown, CalendarDays, Check, TrendingUp, TrendingDown, Wallet } from 'lucide-react';
 import { useStore } from '../store/store';
@@ -27,26 +27,52 @@ export function TrendBadge({ value, label, soft = false, suffix = '%' }) {
   );
 }
 
-// Every window opens on top of whatever is already showing — the trade panel, the notes editor, another window — so a
-// window opened from inside one is never behind it. Rendered at the top of the page (not inside the panel that opened
-// it), each newer one a layer higher; toasts (90) and the picture viewer (100) stay above.
-let modalLayer = 0;
+// Every window opens on top of whatever is already showing — the trade panel, the notes editor, full-screen chart,
+// another window — so a window opened from inside one is never behind it. Rendered into the active fullscreen root (or
+// document.body), each newer one a layer higher; stat popups (1400), toasts (1410), lightbox (1420) and screenshot
+// editor (1430) stay above.
+const activeLayers = new Set();
+export function useTopLayer(open = true) {
+  const [z, setZ] = useState(151);
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    let max = 150;
+    for (const v of activeLayers) if (v > max) max = v;
+    const next = Math.min(max + 1, 1390);
+    activeLayers.add(next);
+    setZ(next);
+    return () => { activeLayers.delete(next); };
+  }, [open]);
+  return z;
+}
+function usePortalTarget(active = true) {
+  const [target, setTarget] = useState(() => (typeof document !== 'undefined' ? (document.fullscreenElement || document.body) : null));
+  useEffect(() => {
+    if (!active || typeof document === 'undefined') return undefined;
+    const sync = () => setTarget(document.fullscreenElement || document.body);
+    sync();
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, [active]);
+  return target;
+}
 export function Modal({ open, onClose, width = 560, children, className = '' }) {
-  const z = useMemo(() => (open ? 61 + (modalLayer++ % 28) : 0), [open]);
+  const z = useTopLayer(open);
+  const portalTarget = usePortalTarget(open);
   useEffect(() => {
     if (!open) return;
     const k = (e) => e.key === 'Escape' && onClose?.();
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [open, onClose]);
-  if (!open) return null;
+  if (!open || !portalTarget) return null;
   return createPortal(
     <div className="overlay" style={{ zIndex: z }} onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
       <div className={`modal ${className}`} style={{ maxWidth: width }}>
         {children}
       </div>
     </div>,
-    document.body,
+    portalTarget,
   );
 }
 export const CloseX = ({ onClick }) => (
@@ -130,6 +156,7 @@ export function Popover({ trigger, children, align = 'left', width, className = 
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
   }, [open, portal, up]);
+  const portalTarget = usePortalTarget(open && portal);
   const body = typeof children === 'function' ? children(() => setOpen(false)) : children;
   return (
     <div ref={ref} style={{ position: 'relative', display: block ? 'flex' : 'inline-flex', width: block ? '100%' : undefined }} className={className}>
@@ -137,9 +164,9 @@ export function Popover({ trigger, children, align = 'left', width, className = 
       {open && !portal && (
         <div ref={(n) => { inRef.current = n; popRef.current = n; }} className="pop" style={{ [up ? 'bottom' : 'top']: 'calc(100% + 6px)', [align]: 0, width, overflowY: 'auto' }}>{body}</div>
       )}
-      {open && portal && pos && createPortal(
+      {open && portal && pos && portalTarget && createPortal(
         <div ref={popRef} className="pop pop-fixed" style={{ position: 'fixed', ...pos, overflowY: 'auto' }}>{body}</div>,
-        document.body,
+        portalTarget,
       )}
     </div>
   );
@@ -274,6 +301,7 @@ export function DateRange({ value, onChange }) {
 const ToastCtx = createContext(() => {});
 export function ToastProvider({ children }) {
   const [msg, setMsg] = useState(null);
+  const portalTarget = usePortalTarget(!!msg);
   const show = useCallback((m) => {
     setMsg(m);
     clearTimeout(window.__toastT);
@@ -282,7 +310,7 @@ export function ToastProvider({ children }) {
   return (
     <ToastCtx.Provider value={show}>
       {children}
-      {msg && <div className="toast">{msg}</div>}
+      {msg && portalTarget && createPortal(<div className="toast">{msg}</div>, portalTarget)}
     </ToastCtx.Provider>
   );
 }

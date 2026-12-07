@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard, FileText, Bot, Book, ClipboardCheck, Target, FlaskConical, Users, Bell, PanelLeft, Eye, EyeOff, SunMoon,
   ChevronsUpDown, Download, Upload, RefreshCw, Settings, ChevronRight, Sparkles, X, ShieldCheck, Smartphone, Menu, Coins, HandCoins, Palette, Cable,
-  Languages, Globe,
+  Languages, Globe, Bug,
 } from 'lucide-react';
 import { useStore, navigate } from '../store/store';
 import { IS_DEMO, DOWNLOAD_URL, REPO_URL } from '../lib/demoMode';
@@ -22,6 +22,7 @@ import CurrencySettings, { useCurrencyAutoRate } from './CurrencySettings';
 import RegionSettings from './RegionSettings';
 import SettingsCenter from './SettingsCenter';
 import UpdateDialog from './UpdateDialog';
+import BugReportModal from './BugReportModal';
 import { PlaybookSettings } from './Playbook';
 import { vaultKeys, VAULT } from '../lib/ai';
 import { LANGS } from '../lib/i18n';
@@ -94,6 +95,7 @@ export default function Layout({ route, crumbs, children }) {
   const [regionOpen, setRegionOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState(null);
   const [pbOpen, setPbOpen] = useState(false);
+  const [bugOpen, setBugOpen] = useState(false);
   useEffect(() => {
     const h = (e) => setSettingsTab(e.detail || 'general');
     window.addEventListener('tj:open-settings', h);
@@ -260,6 +262,7 @@ export default function Layout({ route, crumbs, children }) {
                 <button className="pop-item" onClick={() => { close(); navigate('coach/settings'); }}><Settings size={15} /> Coach settings</button>
                 <button className="pop-item" onClick={() => { exportData(); close(); }}><Download size={15} /> Export backup (.json)</button>
                 <button className="pop-item" onClick={() => { fileRef.current?.click(); close(); }}><Upload size={15} /> Restore backup</button>
+                <button className="pop-item" onClick={() => { close(); setBugOpen(true); }}><Bug size={15} /> Report a bug</button>
                 <div className="pop-sep" />
                 {IS_DEMO
                   ? <button className="pop-item" onClick={() => { resetDemo(); close(); }}><RefreshCw size={15} /> Reset demo</button>
@@ -380,6 +383,7 @@ export default function Layout({ route, crumbs, children }) {
         onNetwork={() => { setSettingsTab(null); setNetOpen(true); }} onCurrency={() => { setSettingsTab(null); setCurOpen(true); }} onPlaybook={() => { setSettingsTab(null); setPbOpen(true); }} />
       <PlaybookSettings open={pbOpen} onClose={() => setPbOpen(false)} />
       <UpdateDialog open={updOpen} info={sysInfo} onClose={() => setUpdOpen(false)} />
+      <BugReportModal open={bugOpen} onClose={() => setBugOpen(false)} sysInfo={sysInfo} storageMode={storage.mode} route={route} theme={s.theme} />
       {studio.ui}
       {dayPopup && <DiaryDayModal date={dayPopup} onClose={() => setDayPopup(null)} />}
       {reviewPopup && <ReviewPopup period={reviewPopup} onClose={() => setReviewPopup(null)} />}

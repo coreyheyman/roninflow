@@ -4,7 +4,9 @@ Each release's notes on GitHub come from its section here (`## x.y.z`, newest fi
 
 ## 2.3.1
 
-- **Live stop and target lines in Replay only:** order lines no longer show on static trade charts or when replay isn't running. During a Chart Studio replay, only your live stop loss (red) and take profit (green) lines appear when placed, move at the time you moved them, and disappear when closed — with no historical order or SL/TP placements left behind.
+- **Live entry, stop and target lines in Replay only:** order lines no longer show on static trade charts or when replay isn't running. During a Chart Studio replay, thin live lines for your entry (touching the entry candle), stop loss (red) and take profit (green, touching the current candle) appear on the right side of price with centered labels, move at the time you moved them, and disappear when closed — with no historical order or SL/TP placements left behind.
+- **Chart colours editor works in full-screen charts:** clicking the palette button inside a full-screen Chart Studio (including native browser full screen) now opens the chart colour editor on top of the chart instead of behind it.
+- **Report a bug from the sidebar:** clicking your profile at the bottom-left of the sidebar now includes a **Report a bug** option that opens a pre-filled GitHub issue with sanitized app diagnostics (version, install type, browser/OS, and recent browser errors — never trades, balances, account numbers, or keys).
 
 **Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall in ATAS.
 

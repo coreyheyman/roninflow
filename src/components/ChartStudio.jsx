@@ -13,7 +13,7 @@ import {
 import { useStore } from '../store/store';
 import { IS_VIEWER } from '../lib/shareMode';
 import { fmtMoney, fmtTime12, fmtDate, todayKey } from '../lib/stats';
-import { Popover, fileToDataUrl } from './ui';
+import { Popover, fileToDataUrl, useTopLayer } from './ui';
 import { saveImage } from '../lib/imageStore';
 import { ivSec, TIMEFRAMES, SPAN_DAYS, tfLabel, barTime, aggregate, sessionStart, fromLocal, toLocal } from '../lib/bars';
 import { volumeProfile, sessionsIn } from '../lib/volprofile';
@@ -981,40 +981,49 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
     const shown = new Map(ex.lines.map((ln) => [ln.id, ln.points]));
     for (const ln of ex.lines) if (!a.lines.has(ln.id) && a.lineFor) a.lines.set(ln.id, a.lineFor(ln));
     for (const [id, s] of a.lines) { const pts = shown.get(id) || []; if ((s.__n || 0) !== pts.length) { s.setData(pts); s.__n = pts.length; } }
-    drawPosLines(untilMs);
+    // Replay: live entry, SL and TP lines drawn on the overlay (right side of price, labels centered)
+    if (!bt && showExec && r.mode === 'on' && Number.isFinite(untilMs)) {
+      const live = activeBrackets(orderSegsRef.current, untilMs, symTrades);
+      const openNow = symTrades.filter((t) => t.entry && Date.parse(t.entry) <= untilMs && untilMs < Date.parse(t.exit || t.entry));
+      const prefId = live[0]?.tradeId;
+      const entryTrade = (prefId && openNow.find((t) => t.id === prefId)) || openNow[0] || null;
+      const linesOut = [];
+      if (entryTrade && Number.isFinite(Number(entryTrade.entryPrice))) {
+        const lng = entryTrade.direction !== 'Short';
+        const q = Number(entryTrade.qty) || 1;
+        const tTarget = a.toBar(Math.floor(Date.parse(entryTrade.entry) / 1000));
+        let lo = 0, hi = a.barTimes.length - 1, entryBarT = a.barTimes[0];
+        while (lo <= hi) { const mid = (lo + hi) >> 1; if (a.barTimes[mid] <= tTarget) { entryBarT = a.barTimes[mid]; lo = mid + 1; } else hi = mid - 1; }
+        linesOut.push({ kind: 'entry', price: Number(entryTrade.entryPrice), color: lng ? a.c.buy : a.c.sell, label: `${lng ? 'LONG' : 'SHORT'}${q > 1 ? ` ${q}` : ''}`, dash: false, fromT: entryBarT });
+      }
+      for (const b of live) {
+        const tag = b.role === 'sl' ? 'SL' : 'TP';
+        linesOut.push({ kind: b.role, price: b.price, color: b.role === 'sl' ? a.c.loss : a.c.win, label: b.qty > 1 ? `${tag} ${b.qty}` : tag, dash: true });
+      }
+      a.replayLines = linesOut;
+    } else {
+      a.replayLines = [];
+    }
+    drawPosLines();
     a.showOhlc?.(bars[bars.length - 1]);
   }
-  /** Backtest: the open position's average price, stop and target as lines on the chart.
-   *  Replay: only the live SL and TP lines active right now — moving when you moved them, with no history left behind. */
-  function drawPosLines(untilMs) {
+  /** Backtest: the open position's average price, stop and target as lines on the chart. */
+  function drawPosLines() {
     const a = api.current;
     if (!a.series) return;
     if (a.posLinesOn !== a.series) { a.posLines = []; a.posLinesOn = a.series; }
     for (const l of a.posLines) { try { a.series.removePriceLine(l); } catch { /* chart rebuilt */ } }
     a.posLines = [];
     a.tagLines = new Map();
-    const add = (key, price, color, style = 2, title = '', width = 1) => {
-      const l = a.series.createPriceLine({ price, color, lineWidth: width, lineStyle: style, axisLabelVisible: true, title });
-      a.posLines.push(l);
-      a.tagLines.set(key, l);
-    };
-    if (bt) {
-      const p = posRef.current;
-      if (p && posQty(p)) {
-        add('pos', posAvg(p), a.c.text, 0);
-        if (p.stop != null) add('sl', p.stop, a.c.loss);
-        if (p.target != null) add('tp', p.target, a.c.win);
-      }
-      for (const o of ordersRef.current) add(o.id, o.price, o.side > 0 ? a.c.buy : a.c.sell, 1);
-      return;
+    if (!bt) return;
+    const add = (key, price, color, style = 2) => { const l = a.series.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title: '' }); a.posLines.push(l); a.tagLines.set(key, l); };
+    const p = posRef.current;
+    if (p && posQty(p)) {
+      add('pos', posAvg(p), a.c.text, 0);
+      if (p.stop != null) add('sl', p.stop, a.c.loss);
+      if (p.target != null) add('tp', p.target, a.c.win);
     }
-    if (!showExec || replayRef.current.mode !== 'on' || !Number.isFinite(untilMs)) return;
-    const live = activeBrackets(orderSegsRef.current, untilMs, symTrades);
-    for (let i = 0; i < live.length; i++) {
-      const b = live[i];
-      const label = b.role === 'sl' ? 'SL' : 'TP';
-      add(`rp-${b.role}-${i}`, b.price, b.role === 'sl' ? a.c.loss : a.c.win, 2, b.qty > 1 ? `${label} ${b.qty}` : label, 2);
-    }
+    for (const o of ordersRef.current) add(o.id, o.price, o.side > 0 ? a.c.buy : a.c.sell, 1);
   }
   const renderRef = useRef(render);
   renderRef.current = render;
@@ -1122,6 +1131,63 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
         }
       }
       if (draft.current) paint(ctx, draft.current, v, true, fmtP, tick, api.current.iv, vdata);
+      // Replay live entry, SL and TP lines: thin, starting at the center of the entry candle (position) or current
+      // candle (SL / TP) out to the right edge, with labels centered on the right-hand span
+      const rLines = a.replayLines;
+      if (rLines?.length && a.barTimes?.length) {
+        const lastT = a.barTimes[a.barTimes.length - 1];
+        const lastX = v.toX(lastT);
+        if (lastX != null) {
+          const curX = Math.max(0, Math.round(lastX));
+          const x1 = v.w;
+          if (x1 - curX > 6) {
+            const c = a.c || chartColors();
+            const midX = (curX + x1) / 2;
+            ctx.font = `600 10.5px ${c.font}`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            for (const rl of rLines) {
+              const yRaw = v.toY(rl.price);
+              if (yRaw == null || yRaw < -12 || yRaw > v.h + 12) continue;
+              const y = Math.round(yRaw) + 0.5;
+              const startRaw = rl.fromT != null ? v.toX(rl.fromT) : null;
+              const x0 = Math.max(0, Math.round(startRaw != null ? startRaw : lastX));
+              if (x1 - x0 <= 2) continue;
+              const text = `${rl.label} · ${fmtP(rl.price)}`;
+              const tw = ctx.measureText(text).width;
+              const pw = tw + 10, ph = 16;
+              const showLabel = x1 - curX >= pw + 8;
+              ctx.strokeStyle = alpha(rl.color, rl.dash ? 0.85 : 0.8);
+              ctx.lineWidth = 1;
+              ctx.setLineDash(rl.dash ? [4, 4] : []);
+              ctx.beginPath();
+              if (showLabel) {
+                const lx = Math.round(midX - pw / 2) - 2;
+                const rx = Math.round(midX + pw / 2) + 2;
+                if (lx > x0) { ctx.moveTo(x0, y); ctx.lineTo(lx, y); }
+                if (x1 > rx) { ctx.moveTo(rx, y); ctx.lineTo(x1, y); }
+              } else {
+                ctx.moveTo(x0, y); ctx.lineTo(x1, y);
+              }
+              ctx.stroke();
+              if (showLabel) {
+                const bx = Math.round(midX - pw / 2), by = Math.round(yRaw - ph / 2);
+                ctx.setLineDash([]);
+                ctx.fillStyle = alpha(c.bg, 0.92);
+                ctx.beginPath();
+                ctx.roundRect(bx, by, pw, ph, 3);
+                ctx.fill();
+                ctx.strokeStyle = alpha(rl.color, 0.55);
+                ctx.lineWidth = 1;
+                ctx.stroke();
+                ctx.fillStyle = rl.color;
+                ctx.fillText(text, midX, Math.round(yRaw) + 0.5);
+              }
+            }
+            ctx.setLineDash([]);
+          }
+        }
+      }
       if (replayRef.current.mode === 'pick' && hoverX.current != null) {
         ctx.fillStyle = 'rgba(0,0,0,0.35)';
         ctx.fillRect(hoverX.current, 0, v.w - hoverX.current, v.h);
@@ -1727,6 +1793,7 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
   }, [rows.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------------------------------------------------------------- full screen, screenshot
+  const studioZ = useTopLayer(true);
   const [isFull, setIsFull] = useState(false);
   const [colorsOpen, setColorsOpen] = useState(false);
   const colorsRef = useRef(false);
@@ -1781,7 +1848,7 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
   const setInd = (k, patch) => setStudio({ ind: { ...(studio.ind || {}), [k]: { ...ind[k], ...patch } } });
 
   return createPortal(
-    <div className="studio" role="dialog" aria-label={`${sym} chart`}>
+    <div className="studio" style={{ zIndex: studioZ }} role="dialog" aria-label={`${sym} chart`}>
       <div className="studio-top">
         <div className="row gap6 studio-syms">
           {symbols.map(({ s, c }) => <button key={s} className={`chip ${s === sym ? 'on' : ''}`} onClick={() => { setSym(s); setReplay((r) => ({ ...r, mode: 'off', playing: false })); setSel(null); }}>{s} <span className="muted" style={{ marginLeft: 4 }}>{c}</span></button>)}

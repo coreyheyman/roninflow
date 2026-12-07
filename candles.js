@@ -479,7 +479,7 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
     while (job.status === 'running' && job.pending.filter((i) => !i.roll).length < 6 && guard++ < 12) {
       const week = job.next;
       if (week < addDays(job.started.slice(0, 10), -366 * 20)) { job.status = 'done'; job.reason = 'limit'; break; }
-      const days = [0, 1, 2, 3, 4].map((k) => addDays(week, k)).filter((d) => d <= isoDay(new Date()));
+      const days = [0, 1, 2, 3, 4].map((k) => addDays(week, k)).filter((d) => d <= (job.endDay || isoDay(new Date())));
       const items = [];
       for (const d of days) {
         const c = contractFor(job.contract, job.root, d, job.seen);
@@ -498,7 +498,7 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
       if (job.status !== 'running') break;
       let need = 0, have = 0;
       for (const it of items) {
-        const from = dayWindow(it.days[0], job.tz).from, to = Math.min(dayWindow(it.days[it.days.length - 1], job.tz).to, Math.floor(Date.now() / 1000));
+        const from = dayWindow(it.days[0], job.tz).from, to = Math.min(dayWindow(it.days[it.days.length - 1], job.tz).to, job.endSec || Math.floor(Date.now() / 1000));
         if (to <= from) continue;
         if (coveredTo(`${job.source}|${job.root}`, from) >= to || storedBars(job.source, job.root, from, to) > 200 * it.days.length) { have += 1; continue; }
         job.pending.push({ symbol: job.root, contract: it.contract, from, to, week, roll: false, tries: 0 });
@@ -558,7 +558,7 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
     });
     if (hit) { job.bars += n; job.updated = new Date().toISOString(); saveJobs(); wantCache.clear(); }
   }
-  function startHistory(symbol, tz) {
+  function startHistory(symbol, tz, now) {
     const root = rootOf(symbol);
     const pick = cfg.addonSource && cfg.addonSource !== 'any' ? cfg.addonSource : null;
     const lc = latestContract(root, pick) || (pick ? null : latestContract(root));
@@ -573,9 +573,11 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
     if (!lc) throw Object.assign(new Error(`RoninFlow learns your platform’s name for ${root} contracts from a trade its add-on synced. Take one ${root} trade (sim is fine) with the add-on running, then try again.`), { code: 'NO_CONTRACT' });
     if (cfg.addon === false) throw Object.assign(new Error('Price data from your platform add-on is switched off — turn it on in Settings → Price data.'), { code: 'ADDON_OFF' });
     const old = jobs[root];
+    const at = now ? new Date(now) : new Date();
     jobs[root] = {
       root, source: lc.source, contract: lc.c, seen: lc.d, tz: validTz(tz) ? tz : Intl.DateTimeFormat().resolvedOptions().timeZone,
-      status: 'running', reason: null, next: mondayOf(isoDay(new Date())), started: new Date().toISOString(), updated: new Date().toISOString(),
+      status: 'running', reason: null, next: mondayOf(isoDay(at)), started: at.toISOString(), updated: at.toISOString(),
+      ...(now ? { endDay: isoDay(at), endSec: Math.floor(at.getTime() / 1000) } : {}),
       pending: [], weeks: {}, rolls: old?.rolls || [], empty: 0, done: 0, bars: 0, failed: 0, oldest: null,
     };
     fillJob(jobs[root]);
@@ -730,6 +732,7 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
       rows = [...out.values()].sort((a, b) => a[0] - b[0]);
     } else if (adjust && job?.rolls?.length && rows.length) {
       for (const r of [...job.rolls].sort((a, b) => b.date.localeCompare(a.date))) {
+        if (r.from < rows[0][0]) continue; // before the data starts (no bars to back-adjust)
         const old = barsFrom(`${job.source}-roll`, root, r.from, r.to);
         if (!old.length) { rolls.push({ date: r.date, t: r.from, adj: null }); continue; }
         const oldBy = new Map(old.map((x) => [x[0], x[4]]));

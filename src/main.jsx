@@ -4,7 +4,9 @@ import App from './App';
 import './index.css';
 import { installDemoFetch, IS_DEMO } from './lib/demoMode';
 import { installViewerFetch, IS_VIEWER } from './lib/shareMode';
+import { installErrorCapture } from './lib/bugReport';
 
+installErrorCapture();
 installDemoFetch();
 installViewerFetch();
 
