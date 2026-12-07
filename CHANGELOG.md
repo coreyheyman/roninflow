@@ -2,6 +2,12 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## 2.3.1
+
+- **Live stop and target lines in Replay only:** order lines no longer show on static trade charts or when replay isn't running. During a Chart Studio replay, only your live stop loss (red) and take profit (green) lines appear when placed, move at the time you moved them, and disappear when closed — with no historical order or SL/TP placements left behind.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall in ATAS.
+
 ## 2.3.0
 
 - **Click a bar to open it:** on the Review page's "P&L by day" chart, a day's bar opens that day's diary in a pop-up. On "P&L by trade" (and the diary's own trade-by-trade chart), a trade's bar opens the trade.

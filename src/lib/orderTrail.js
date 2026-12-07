@@ -56,9 +56,37 @@ export function classify(segments, trades) {
     const exitSide = long ? 'sell' : 'buy';
     if (s.side !== exitSide) return { ...s, role: 'add', tradeId: t.id };
     if (isStop(s.type)) return { ...s, role: 'sl', tradeId: t.id };
-    const profit = long ? s.price > Number(t.entryPrice) : s.price < Number(t.entryPrice);
+    const profit = long ? s.price >= Number(t.entryPrice) : s.price <= Number(t.entryPrice);
     return { ...s, role: profit ? 'tp' : 'exit', tradeId: t.id };
   });
+}
+
+/**
+ * The live stop-loss and take-profit lines working at one instant `atMs` (UTC ms) of a replay.
+ * Only currently active SL / TP orders are returned — moved, filled, cancelled and entry orders are omitted,
+ * and any segment missing its end event is capped at its trade's exit so nothing lingers after close.
+ */
+export function activeBrackets(segments, atMs, trades = []) {
+  if (!Number.isFinite(atMs) || !segments?.length) return [];
+  const exitOf = new Map();
+  for (const t of trades) if (t?.id && t.exit) exitOf.set(t.id, wall(t.exit));
+  const out = [];
+  const seen = new Map();
+  for (const s of segments) {
+    if (s.role !== 'sl' && s.role !== 'tp') continue;
+    if (s.start > atMs) continue;
+    const tradeExit = s.tradeId != null ? exitOf.get(s.tradeId) : null;
+    const end = s.end !== Infinity ? s.end : (tradeExit ?? Infinity);
+    if (atMs >= end) continue;
+    if (tradeExit != null && atMs >= tradeExit + 1000) continue;
+    const k = `${s.role}|${s.price}`;
+    const prev = seen.get(k);
+    if (prev) { prev.qty += s.qty || 1; continue; }
+    const item = { id: s.id, role: s.role, price: s.price, qty: s.qty || 1, tradeId: s.tradeId };
+    seen.set(k, item);
+    out.push(item);
+  }
+  return out.sort((a, b) => (a.role === b.role ? a.price - b.price : a.role === 'sl' ? -1 : 1));
 }
 
 /**

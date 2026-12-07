@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { orderSegments, classify, tradePlan, pendingPlanGroups } from '../src/lib/orderTrail.js';
+import { orderSegments, classify, tradePlan, pendingPlanGroups, activeBrackets } from '../src/lib/orderTrail.js';
 
 import { createAtasHandler } from '../atas-sync.js';
 
@@ -47,6 +47,24 @@ test('classify + trade plan: stop, target, moves and planned R', () => {
   assert.equal(plan.target, true);
   assert.equal(plan.stopped, false);
   assert.equal(tradePlan({ ...trade, id: 'other' }, segs), null);
+});
+
+test('active brackets: only the live SL and TP at the replay instant, moving with no history', () => {
+  const segs = classify(orderSegments(events), [trade]);
+  // before entry: pending entry order is never shown
+  assert.deepEqual(activeBrackets(segs, at(-60), [trade]), []);
+  // after SL/TP placed: initial SL and TP show
+  assert.deepEqual(activeBrackets(segs, at(10), [trade]).map((x) => [x.role, x.price]), [['sl', 20990], ['tp', 21020]]);
+  // after SL moved: only the new SL price shows (old SL is gone)
+  assert.deepEqual(activeBrackets(segs, at(90), [trade]).map((x) => [x.role, x.price]), [['sl', 20995], ['tp', 21020]]);
+  // after exit: both lines disappear
+  assert.deepEqual(activeBrackets(segs, at(300), [trade]), []);
+  // non-finite time (replay off): nothing shown
+  assert.deepEqual(activeBrackets(segs, Infinity, [trade]), []);
+  // unclosed SL segment (missed cancel event) still clears at trade exit
+  const dangling = classify(orderSegments([ev('d', 1, { side: 'sell', type: 'Stop', price: 0, trigger: 20990 })]), [trade]);
+  assert.equal(activeBrackets(dangling, at(100), [trade]).length, 1);
+  assert.deepEqual(activeBrackets(dangling, at(300), [trade]), []);
 });
 
 test('pending plans: only settled ATAS trades without one, since recording began', () => {

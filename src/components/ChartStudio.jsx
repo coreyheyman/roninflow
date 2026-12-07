@@ -18,7 +18,8 @@ import { saveImage } from '../lib/imageStore';
 import { ivSec, TIMEFRAMES, SPAN_DAYS, tfLabel, barTime, aggregate, sessionStart, fromLocal, toLocal } from '../lib/bars';
 import { volumeProfile, sessionsIn } from '../lib/volprofile';
 import { sma, ema, vwap, bollinger, rsi, macd } from '../lib/indicators';
-import { loadLib, chartColors, buildExecutions, TICKS, rootOf, decimals, alpha, ChartColors, orderLines, ORDER_STYLE, useOrderSegs } from './ExecChart';
+import { loadLib, chartColors, buildExecutions, TICKS, rootOf, decimals, alpha, ChartColors, useOrderSegs } from './ExecChart';
+import { activeBrackets } from '../lib/orderTrail';
 import Range from './Range';
 import { store, GROUP_DIST, GROUP_KEY, GROUP_DEFAULT, strokeSmooth, joinsGroup } from '../lib/ink';
 import { marketOrder, flatten, stepOrders, toTrade, posQty, posAvg, openPnl, nextWeekday, localIso as localIsoOf } from '../lib/backtest';
@@ -871,7 +872,7 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
       const allEx = buildExecutions(symTrades, aggregate(rows, iv).map((x) => x.time), toBar);
       const lineFor = (ln) => line(alpha(ln.pnl >= 0 ? c.win : c.loss, 0.85), 0, { lineStyle: 2, pointMarkersVisible: false });
       const lines = new Map(allEx.lines.map((ln) => [ln.id, lineFor(ln)]));
-      api.current = { chart, series, inds, markers, lines, lineFor, iv, toBar, c, bars: [], barTimes: [], allEx, mkLine: line, orderSeries: new Map() };
+      api.current = { chart, series, inds, markers, lines, lineFor, iv, toBar, c, bars: [], barTimes: [], allEx };
       render();
       const fit = () => {
         const a = api.current;
@@ -955,7 +956,7 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
     const hide = r.mode === 'on' || (bt && r.mode === 'pick'); // a backtest never shows bars past the replay
     const end = hide ? Math.min(r.idx, rows.length - 1) : rows.length - 1;
     let vis = hide ? rows.slice(0, end + 1) : rows;
-    let tickUntil = null;
+    let tickUntil = null, tickUntilMs = null;
     if (hide && r.sub > 0 && r.subAt === end + 1) { // tick replay: the bar being built
       const tk = ticksForBar(end + 1);
       if (Array.isArray(tk) && tk.length) {
@@ -963,7 +964,8 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
         let hi = -Infinity, lo = Infinity, vol = 0;
         for (const t of part) { if (t[1] > hi) hi = t[1]; if (t[1] < lo) lo = t[1]; vol += t[2]; }
         vis = [...vis, [rows[end + 1][0], part[0][1], hi, lo, part[part.length - 1][1], vol]];
-        tickUntil = Math.floor(part[part.length - 1][0] / 1000);
+        tickUntilMs = part[part.length - 1][0];
+        tickUntil = Math.floor(tickUntilMs / 1000);
       }
     }
     const bars = aggregate(vis, a.iv);
@@ -972,52 +974,47 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
     a.bars = bars;
     a.barTimes = bars.map((b) => b.time);
     const until = tickUntil ?? (hide ? rows[end][0] + srcIv - 1 : Infinity);
+    const untilMs = tickUntilMs ?? (hide ? (rows[end][0] + srcIv) * 1000 - 1 : Infinity);
     const ex = showExec ? buildExecutions(symTrades, a.barTimes, a.toBar, until) : { markers: [], lines: [] };
     a.shownMarkers = ex.markers;
     a.markers.setMarkers(ex.markers.map((m) => ({ time: m.time, position: m.side === 'buy' ? 'atPriceBottom' : 'atPriceTop', price: m.price, shape: m.side === 'buy' ? 'arrowUp' : 'arrowDown', color: m.side === 'buy' ? a.c.buy : a.c.sell, text: m.qty > 1 ? String(m.qty) : '', size: 1 })));
     const shown = new Map(ex.lines.map((ln) => [ln.id, ln.points]));
     for (const ln of ex.lines) if (!a.lines.has(ln.id) && a.lineFor) a.lines.set(ln.id, a.lineFor(ln));
     for (const [id, s] of a.lines) { const pts = shown.get(id) || []; if ((s.__n || 0) !== pts.length) { s.setData(pts); s.__n = pts.length; } }
-    // your orders as they stood at this point of the replay: a line appears when it was placed and stops where it moved,
-    // filled or was cancelled
-    if (a.mkLine) {
-      const ols = showExec ? orderLines(orderSegsRef.current, a.barTimes, a.toBar, until) : [];
-      const want = new Set();
-      for (const ol of ols) {
-        const k = `${ol.id}|${ol.start}`;
-        want.add(k);
-        let ser = a.orderSeries.get(k);
-        if (!ser) {
-          const st = ORDER_STYLE[ol.role] || ORDER_STYLE.entry;
-          const key = ol.role === 'entry' && ol.side === 'sell' ? 'sell' : st.key;
-          ser = a.mkLine(alpha(a.c[key], ol.role === 'sl' || ol.role === 'tp' ? 0.9 : 0.6), 0, { lineWidth: ol.role === 'sl' || ol.role === 'tp' ? 2 : 1, lineStyle: st.style, pointMarkersVisible: false });
-          a.orderSeries.set(k, ser);
-        }
-        const sig = `${ol.points[0].time}|${ol.points[1].time}`;
-        if (ser.__sig !== sig) { ser.setData(ol.points); ser.__sig = sig; }
-      }
-      for (const [k, ser] of a.orderSeries) if (!want.has(k) && ser.__sig) { ser.setData([]); ser.__sig = ''; }
-    }
-    drawPosLines();
+    drawPosLines(untilMs);
     a.showOhlc?.(bars[bars.length - 1]);
   }
-  /** Backtest: the open position's average price, stop and target as lines on the chart. */
-  function drawPosLines() {
+  /** Backtest: the open position's average price, stop and target as lines on the chart.
+   *  Replay: only the live SL and TP lines active right now — moving when you moved them, with no history left behind. */
+  function drawPosLines(untilMs) {
     const a = api.current;
     if (!a.series) return;
     if (a.posLinesOn !== a.series) { a.posLines = []; a.posLinesOn = a.series; }
     for (const l of a.posLines) { try { a.series.removePriceLine(l); } catch { /* chart rebuilt */ } }
     a.posLines = [];
     a.tagLines = new Map();
-    if (!bt) return;
-    const add = (key, price, color, style = 2) => { const l = a.series.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title: '' }); a.posLines.push(l); a.tagLines.set(key, l); };
-    const p = posRef.current;
-    if (p && posQty(p)) {
-      add('pos', posAvg(p), a.c.text, 0);
-      if (p.stop != null) add('sl', p.stop, a.c.loss);
-      if (p.target != null) add('tp', p.target, a.c.win);
+    const add = (key, price, color, style = 2, title = '', width = 1) => {
+      const l = a.series.createPriceLine({ price, color, lineWidth: width, lineStyle: style, axisLabelVisible: true, title });
+      a.posLines.push(l);
+      a.tagLines.set(key, l);
+    };
+    if (bt) {
+      const p = posRef.current;
+      if (p && posQty(p)) {
+        add('pos', posAvg(p), a.c.text, 0);
+        if (p.stop != null) add('sl', p.stop, a.c.loss);
+        if (p.target != null) add('tp', p.target, a.c.win);
+      }
+      for (const o of ordersRef.current) add(o.id, o.price, o.side > 0 ? a.c.buy : a.c.sell, 1);
+      return;
     }
-    for (const o of ordersRef.current) add(o.id, o.price, o.side > 0 ? a.c.buy : a.c.sell, 1);
+    if (!showExec || replayRef.current.mode !== 'on' || !Number.isFinite(untilMs)) return;
+    const live = activeBrackets(orderSegsRef.current, untilMs, symTrades);
+    for (let i = 0; i < live.length; i++) {
+      const b = live[i];
+      const label = b.role === 'sl' ? 'SL' : 'TP';
+      add(`rp-${b.role}-${i}`, b.price, b.role === 'sl' ? a.c.loss : a.c.win, 2, b.qty > 1 ? `${label} ${b.qty}` : label, 2);
+    }
   }
   const renderRef = useRef(render);
   renderRef.current = render;
@@ -1464,7 +1461,7 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
     }
     lastIdx.current = Math.max(lastIdx.current, to);
   }, [replay.idx, replay.mode]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { drawPosLines(); }, [pos, orders]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (bt) drawPosLines(); }, [pos, orders]); // eslint-disable-line react-hooks/exhaustive-deps
   const nowBar = rows[replay.idx];
   const curSub = replay.subAt === replay.idx + 1 ? replay.sub : 0;
   const partTicks = curSub > 0 ? ticksForBar(replay.idx + 1) : null;
