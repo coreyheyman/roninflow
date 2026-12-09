@@ -2,6 +2,15 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## 2.3.2
+
+- **Mental State vs Performance widget:** new dashboard widget (included on the Psychology dashboard and in the widget library) breaking down Net P&L, win rate, average trade, and edge blockers across your Daily Diary pre-session mood, sleep, focus, mood after, and execution ratings — with a 4–5 vs. 1–2 comparison strip.
+- **Mood & P&L Timeline widget:** smooth daily pre- and post-session mood curves (plus a Sleep & Focus / Execution view) overlaid on daily P&L bars, with hover details and click-any-day to open that day's diary.
+- **Mood & psychology dimensions in Custom Charts:** group any Custom Chart by Pre-session mood, Mood after, Sleep, Focus, or Execution and plot any metrics against them.
+- **AI Coach sees post-session mood & execution:** fixed daily reviews so the AI Coach receives your post-session mood and execution ratings, and added per-session mood, sleep, focus, and execution data to Coach chat and weekly/monthly/risk reviews.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall in ATAS.
+
 ## 2.3.1
 
 - **Live entry, stop and target lines in Replay only:** order lines no longer show on static trade charts or when replay isn't running. During a Chart Studio replay, thin live lines for your entry (touching the entry candle), stop loss (red) and take profit (green, touching the current candle) appear on the right side of price with centered labels, move at the time you moved them, and disappear when closed — with no historical order or SL/TP placements left behind.

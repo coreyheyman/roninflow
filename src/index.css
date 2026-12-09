@@ -3368,3 +3368,33 @@ tr.click { cursor: pointer; }
 .roll-vol-row.lead .roll-vol-bar i { background: var(--primary); }
 .roll-vol-n { text-align: right; font-variant-numeric: tabular-nums; }
 .roll-vol-today { font-size: 11.5px; }
+
+/* mental state & mood timeline widgets */
+.moodw-body { display: flex; flex-direction: column; gap: 10px; justify-content: space-between; }
+.moodw-rows { display: flex; flex-direction: column; gap: 8px; flex: 1; justify-content: center; }
+.moodw-row { display: grid; grid-template-columns: 108px 1fr 104px; align-items: center; gap: 10px; font-size: 12.5px; }
+.moodw-row.empty { opacity: 0.42; }
+.moodw-lbl { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg-2); font-weight: 500; }
+.moodw-emo { font-size: 15px; line-height: 1; flex-shrink: 0; }
+.moodw-stars { letter-spacing: 1px; color: var(--warn); font-size: 12.5px; }
+.moodw-stars i { font-style: normal; opacity: 0.35; }
+.moodw-track { position: relative; height: 18px; background: var(--card-3); border-radius: var(--r-sm); overflow: hidden; display: flex; align-items: center; }
+.moodw-track.div { display: grid; grid-template-columns: 1fr 1px 1fr; }
+.moodw-half { height: 100%; display: flex; align-items: center; }
+.moodw-half.neg-h { justify-content: flex-end; }
+.moodw-half.pos-h { justify-content: flex-start; }
+.moodw-half i, .moodw-track i.one { display: block; height: 100%; border-radius: 2px; }
+.moodw-half i.pos, .moodw-track i.one.pos { background: var(--pos); opacity: 0.85; }
+.moodw-half i.neg, .moodw-track i.one.neg { background: var(--neg); opacity: 0.85; }
+.moodw-track i.one.warn { background: var(--warn); opacity: 0.85; }
+.moodw-zero { width: 1px; height: 100%; background: var(--border-2, var(--muted-2)); }
+.moodw-mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--border-2, var(--muted-2)); opacity: 0.7; }
+.moodw-val { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.moodw-val b { font-size: 12.5px; font-weight: 600; }
+.moodw-val span { font-size: 11px; }
+.moodw-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12px; }
+.moodw-insight { color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.moodw-stats { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: -4px 0 6px; font-variant-numeric: tabular-nums; }
+.moodw-stats b { color: var(--fg); font-weight: 600; }
+.moodw-stats b.pos { color: var(--pos); }
+.moodw-stats b.neg { color: var(--neg); }

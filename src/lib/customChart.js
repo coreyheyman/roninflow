@@ -1,5 +1,12 @@
 // Custom chart widget: group trades by a dimension (symbol, weekday, month, strategy …) and plot up to three metrics.
 import { toDate, keyOf, holdSeconds, groupByDay, WEEKDAYS } from './stats.js';
+import { MOOD_FACTORS, MOOD_BUCKETS, STAR_BUCKETS, ratingShort } from './moodStats.js';
+
+const diaryFactor = (t, c, k) => {
+  const f = MOOD_FACTORS[k];
+  const r = f.of(c.diary?.[String(t.entry).slice(0, 10)]);
+  return ratingShort(f.kind, r);
+};
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const HOLD = [[60, '< 1 min'], [300, '1–5 min'], [900, '5–15 min'], [3600, '15–60 min'], [14400, '1–4 h'], [Infinity, '> 4 h']];
@@ -18,6 +25,11 @@ export const DIMENSIONS = [
   { key: 'strategy', label: 'Strategy', of: (t, c) => c.strategies?.get(t.strategyId) || 'No strategy', order: 'count' },
   { key: 'tag', label: 'Tag', of: (t) => (t.tags?.length ? t.tags : ['No tag']), order: 'count' },
   { key: 'condition', label: 'Market condition', of: (t, c) => c.regimes?.get(c.diary?.[String(t.entry).slice(0, 10)]?.pre?.regime) || 'Not logged', order: 'count' },
+  { key: 'mood', label: 'Pre-session mood', of: (t, c) => diaryFactor(t, c, 'mood'), order: [...MOOD_BUCKETS, 'Not logged'] },
+  { key: 'moodAfter', label: 'Mood after', of: (t, c) => diaryFactor(t, c, 'moodAfter'), order: [...MOOD_BUCKETS, 'Not logged'] },
+  { key: 'sleep', label: 'Sleep', of: (t, c) => diaryFactor(t, c, 'sleep'), order: [...STAR_BUCKETS, 'Not logged'] },
+  { key: 'focus', label: 'Focus', of: (t, c) => diaryFactor(t, c, 'focus'), order: [...STAR_BUCKETS, 'Not logged'] },
+  { key: 'execution', label: 'Execution', of: (t, c) => diaryFactor(t, c, 'execution'), order: [...STAR_BUCKETS, 'Not logged'] },
   { key: 'direction', label: 'Long / short', of: (t) => (t.direction === 'Short' ? 'Short' : 'Long'), order: ['Long', 'Short'] },
   { key: 'hold', label: 'Hold time', of: (t) => HOLD.find(([max]) => holdSeconds(t) < max)[1], order: HOLD.map((h) => h[1]) },
   { key: 'account', label: 'Account', of: (t, c) => c.accounts?.get(t.accountId) || 'No account', order: 'count' },

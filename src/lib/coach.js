@@ -61,6 +61,20 @@ function revengeTrades(trades) {
   return out;
 }
 
+const diaryPsych = (e) => {
+  if (!e || typeof e !== 'object') return {};
+  const out = {};
+  const m = e.pre?.mood ?? e.mood;
+  const ma = e.moodAfter ?? e.post?.mood;
+  const ex = e.execution ?? e.post?.execution;
+  if (m != null) out.mood = m;
+  if (ma != null) out.moodAfter = ma;
+  if (e.pre?.sleep != null) out.sleep = e.pre.sleep;
+  if (e.pre?.focus != null) out.focus = e.pre.focus;
+  if (ex != null) out.execution = ex;
+  return out;
+};
+
 export function buildContext(state, trades) {
   const s = summarize(trades);
   const days = groupByDay(trades);
@@ -82,7 +96,7 @@ export function buildContext(state, trades) {
     weeklyTotals: weeks.map((p) => periodSummary(trades, p)).filter((w) => w.trades),
     monthlyTotals: months.map((p) => periodSummary(trades, p)).filter((w) => w.trades),
     totals: { trades: s.count, net: s.net, winRate: +s.winRate.toFixed(1), profitFactor: s.profitFactor === Infinity ? 'inf' : +s.profitFactor.toFixed(2), avgWin: +s.avgWin.toFixed(2), avgLoss: +s.avgLoss.toFixed(2), holdWinSec: Math.round(s.holdWin), holdLossSec: Math.round(s.holdLoss), maxDrawdown: +dd.maxDd.toFixed(2), currentDrawdown: +dd.current.toFixed(2) },
-    sessions: days.slice(0, 30).map((d) => ({ date: d.date, weekday: WEEKDAYS[toDate(d.date).getDay()], net: r2(d.net), trades: d.count, winRate: Math.round(d.winRate), pf: pfText(d.profitFactor), score: d.score, notes: state.diary[d.date]?.notes?.replace(/<[^>]+>/g, ' ').slice(0, 300) || undefined })),
+    sessions: days.slice(0, 30).map((d) => ({ date: d.date, weekday: WEEKDAYS[toDate(d.date).getDay()], net: r2(d.net), trades: d.count, winRate: Math.round(d.winRate), pf: pfText(d.profitFactor), score: d.score, ...diaryPsych(state.diary[d.date]), notes: state.diary[d.date]?.notes?.replace(/<[^>]+>/g, ' ').slice(0, 300) || undefined })),
     bySymbol: byKey(trades, (t) => t.symbol).map((x) => ({ symbol: x.key, trades: x.count, net: +x.net.toFixed(2), winRate: Math.round(x.winRate) })),
     byWeekday: byKey(trades, (t) => toDate(t.entry).getDay(), (k) => WEEKDAYS[k]).map((x) => ({ day: x.label, net: +x.net.toFixed(2), trades: x.count })),
     byHour: byKey(trades, (t) => toDate(t.entry).getHours()).map((x) => ({ hour: x.key, net: +x.net.toFixed(2), trades: x.count })),
@@ -354,13 +368,15 @@ export function buildReviewContext(state, { kind, label, date, period, trades, p
   };
   if (kind === 'day') {
     const e = state.diary[date] || {};
+    const postMood = e.moodAfter ?? e.post?.mood;
+    const postExec = e.execution ?? e.post?.execution;
     return {
       ...base,
       trades: sortByEntry(trades, 'asc').map((t) => tradeRow(t, state)),
       patterns: (() => { const pp = patternPack(state, trades); return { byTradeOfDay: pp.byTradeOfDay, nextTradeAfterLoss: pp.nextTradeAfterLoss, nextTradeAfterWin: pp.nextTradeAfterWin, byHoldTime: pp.byHoldTime, edgeBlockers: pp.edgeBlockers }; })(),
       drawdown: drawdownInfo(trades),
-      preSession: e.pre ? { marketCondition: e.pre.regime ? ((state.settings.playbook?.regimes || []).find((r) => r.id === e.pre.regime)?.name || e.pre.regime) : undefined, bias: e.pre.bias, levels: e.pre.levels, goal: e.pre.goal, focus: e.pre.focus, maxLoss: e.pre.maxLoss, maxTrades: e.pre.maxTrades, mood: e.pre.mood, sleep: e.pre.sleep, news: e.pre.news } : null,
-      postSession: e.post ? { tomorrowFocus: e.post.tomorrow, mood: e.post.mood, execution: e.post.execution } : null,
+      preSession: (e.pre || e.mood) ? { marketCondition: e.pre?.regime ? ((state.settings.playbook?.regimes || []).find((r) => r.id === e.pre.regime)?.name || e.pre.regime) : undefined, bias: e.pre?.bias, levels: e.pre?.levels, goal: e.pre?.goal, focus: e.pre?.focus, maxLoss: e.pre?.maxLoss, maxTrades: e.pre?.maxTrades, mood: e.pre?.mood ?? e.mood, sleep: e.pre?.sleep, news: e.pre?.news } : null,
+      postSession: (e.post || postMood != null || postExec != null) ? { tomorrowFocus: e.post?.tomorrow, mood: postMood, execution: postExec } : null,
       journalNotes: strip(e.notes).slice(0, 1500) || null,
     };
   }
@@ -370,7 +386,7 @@ export function buildReviewContext(state, { kind, label, date, period, trades, p
       ...base,
       ...extra, // account condition, drawdown, risk tier, thresholds and rules (built on the Risk page)
       ratios: { performanceRatio: m.perfRatio, romad: m.romad, expectancyPerTrade: r2(m.ev), avgWinDay: r2(m.avgWinDay), avgLossDay: r2(m.avgLossDay), greenDaysPct: Math.round(m.winDaysPct) },
-      sessions: days.slice(0, 40).map((d) => ({ date: d.date, weekday: WEEKDAYS[toDate(d.date).getDay()], net: r2(d.net), trades: d.count, winRate: Math.round(d.winRate), worstTrade: r2(Math.min(...d.trades.map((t) => t.pnl))), blockers: [...new Set(d.trades.flatMap((t) => t.blockers || []))], tomorrowFocus: state.diary[d.date]?.post?.tomorrow || undefined })),
+      sessions: days.slice(0, 40).map((d) => ({ date: d.date, weekday: WEEKDAYS[toDate(d.date).getDay()], net: r2(d.net), trades: d.count, winRate: Math.round(d.winRate), worstTrade: r2(Math.min(...d.trades.map((t) => t.pnl))), blockers: [...new Set(d.trades.flatMap((t) => t.blockers || []))], ...diaryPsych(state.diary[d.date]), tomorrowFocus: state.diary[d.date]?.post?.tomorrow || undefined })),
       biggestLosses: [...trades].sort((a, b) => a.pnl - b.pnl).slice(0, 10).map((t) => tradeRow(t, state)),
       drawdown: drawdownInfo(trades),
       patterns: patternPack(state, trades),
@@ -381,7 +397,7 @@ export function buildReviewContext(state, { kind, label, date, period, trades, p
   return {
     ...base,
     ratios: { performanceRatio: m.perfRatio, romad: m.romad, expectancyPerTrade: r2(m.ev), avgWinDay: r2(m.avgWinDay), avgLossDay: r2(m.avgLossDay), greenDaysPct: Math.round(m.winDaysPct) },
-    days: days.slice(0, 70).map((d) => ({ date: d.date, weekday: WEEKDAYS[toDate(d.date).getDay()], net: r2(d.net), trades: d.count, winRate: Math.round(d.winRate), blockers: [...new Set(d.trades.flatMap((t) => t.blockers || []))], notes: strip(state.diary[d.date]?.notes).slice(0, kind === 'weekly' ? 400 : 160) || undefined, tomorrowFocus: state.diary[d.date]?.post?.tomorrow || undefined })),
+    days: days.slice(0, 70).map((d) => ({ date: d.date, weekday: WEEKDAYS[toDate(d.date).getDay()], net: r2(d.net), trades: d.count, winRate: Math.round(d.winRate), blockers: [...new Set(d.trades.flatMap((t) => t.blockers || []))], ...diaryPsych(state.diary[d.date]), notes: strip(state.diary[d.date]?.notes).slice(0, kind === 'weekly' ? 400 : 160) || undefined, tomorrowFocus: state.diary[d.date]?.post?.tomorrow || undefined })),
     biggestTrades: [...trades].sort((a, b) => Math.abs(b.pnl) - Math.abs(a.pnl)).slice(0, kind === 'weekly' ? 12 : 20).map((t) => tradeRow(t, state)),
     bestDays: [...days].sort((a, b) => b.net - a.net).slice(0, 5).map((d) => ({ date: d.date, net: r2(d.net), trades: d.count })),
     worstDays: [...days].sort((a, b) => a.net - b.net).slice(0, 5).map((d) => ({ date: d.date, net: r2(d.net), trades: d.count, blockers: [...new Set(d.trades.flatMap((t) => t.blockers || []))] })),

@@ -44,6 +44,21 @@ export const WIDGETS = {
   custom2: { name: 'Custom Chart 2', cat: 'chart', w: 6, h: 8, minW: 4, minH: 5, desc: 'Another custom chart with its own grouping and metrics' },
   custom3: { name: 'Custom Chart 3', cat: 'chart', w: 6, h: 8, minW: 4, minH: 5, desc: 'Another custom chart with its own grouping and metrics' },
   tags: { name: 'Performance by Tag', cat: 'chart', w: 4, h: 6, minW: 3, minH: 4, desc: 'Results per trade tag', options: [PNL_OR_RATE] },
+  moodPerf: {
+    name: 'Mental State vs Performance', cat: 'chart', w: 6, h: 7, minW: 4, minH: 5,
+    desc: 'P&L, win rate, avg trade and edge blockers by pre-session mood, sleep, focus, mood after and execution',
+    options: [
+      { key: 'factor', label: 'Factor', choices: [['mood', 'Mood'], ['sleep', 'Sleep'], ['focus', 'Focus'], ['moodAfter', 'After'], ['execution', 'Exec']], def: 'mood' },
+      { key: 'metric', label: 'Show', choices: [['pnl', '$ P&L'], ['winRate', '% Win'], ['avgTrade', 'Avg'], ['blockers', 'Blockers']], def: 'pnl' },
+    ],
+  },
+  moodTimeline: {
+    name: 'Mood & P&L Timeline', cat: 'chart', w: 6, h: 7, minW: 4, minH: 5,
+    desc: 'Daily pre- and post-session mood (or sleep, focus & execution) overlaid with daily P&L',
+    options: [
+      { key: 'view', label: 'Track', choices: [['mood', 'Mood'], ['prep', 'Sleep & Focus']], def: 'mood' },
+    ],
+  },
 
   recent: { name: 'Recent Trades', cat: 'table', w: 6, h: 6, minW: 3, minH: 3, desc: 'Your latest trades; click one to open it' },
   avgtrade: { name: 'Average Trade', cat: 'table', w: 4, h: 8, minW: 3, minH: 6, desc: 'Average win vs loss, reward:risk and expectancy' },
@@ -89,7 +104,7 @@ export function freeName(list, base = 'New dashboard') {
 const PRESETS = {
   Performance: ['net', 'winRate', 'profitFactor', 'netpnl', 'equity', 'daily', 'calendar'],
   Risk: ['net', 'romad', 'perfRatio', 'progress', 'drawdown', 'hold', 'symbols', 'avgday', 'avgtrade', 'streaks', 'hour'],
-  Psychology: ['winRate', 'longShort', 'streaks', 'weekday', 'hour', 'holdDur', 'blockers', 'tags', 'calendar'],
+  Psychology: ['moodPerf', 'moodTimeline', 'winRate', 'longShort', 'streaks', 'weekday', 'hour', 'holdDur', 'blockers', 'tags', 'calendar'],
 };
 
 // widget ids from the old fixed dashboard (settings.dashboardWidgets) → the widgets that replaced them

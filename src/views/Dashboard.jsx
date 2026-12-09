@@ -14,6 +14,7 @@ import { portfolioStats } from '../lib/accountStats';
 import AccountProgress from '../components/AccountProgress';
 import RoninScore from '../components/RoninScore';
 import CustomChart from '../components/CustomChart';
+import { MoodPerfWidget, MoodTimelineWidget } from '../components/MoodCharts';
 import DashGrid from '../components/DashGrid';
 import { addItem, removeItem } from '../lib/grid';
 import { CATEGORIES, WIDGETS, dashboardList, freeName, layoutFor, optionOf, presetLayout, searchWidgets } from '../lib/widgets';
@@ -37,7 +38,7 @@ function previousRange(range, allTrades) {
 }
 
 // widgets that show something even when no trades match the filters
-const NO_TRADES_OK = new Set(['progress', 'risk', 'blockers', 'payouts']);
+const NO_TRADES_OK = new Set(['progress', 'risk', 'blockers', 'payouts', 'moodPerf', 'moodTimeline']);
 
 export default function Dashboard() {
   const openDay = useOpenDay();
@@ -110,7 +111,7 @@ export default function Dashboard() {
   const unfiltered = !range.from && !range.to && JSON.stringify(filters) === JSON.stringify(EMPTY_FILTERS);
   const gap = unfiltered ? balanceGap(state) : 0;
 
-  const ctx = { trades, prevTrades, s, p, curve, dd, days, initial, gap, openDay, setOpenTrade, state, setOpt };
+  const ctx = { trades, prevTrades, s, p, curve, dd, days, initial, gap, range, openDay, setOpenTrade, state, setOpt };
 
   const renderItem = (it) => {
     if (!trades.length && !NO_TRADES_OK.has(it.id)) {
@@ -430,6 +431,8 @@ function WidgetView({ item, c }) {
     case 'weekday': case 'hour': case 'holdDur': case 'symbols': case 'strategy': case 'tags': return <Breakdown item={item} c={c} />;
     case 'cross': return <CrossAnalysis item={item} c={c} />;
     case 'custom': case 'custom2': case 'custom3': return <CustomChart item={item} c={c} title={WIDGETS[item.id].name} />;
+    case 'moodPerf': return <MoodPerfWidget item={item} c={c} />;
+    case 'moodTimeline': return <MoodTimelineWidget item={item} c={c} />;
     case 'ronin': return <RoninScore trades={trades} initial={initial} />;
     case 'recent': return <Recent trades={trades} onOpen={c.setOpenTrade} priv={c.state.settings.privacy} />;
     case 'avgtrade': return <AvgWinLoss title="Average Trade" unit="trade" win={s.avgWin} loss={Math.abs(s.avgLoss)} wins={s.wins} losses={s.losses} total={s.count} winRate={s.winRate} avg={s.avgTrade} rateLabel="Your win rate" />;
