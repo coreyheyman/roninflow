@@ -243,7 +243,7 @@ namespace TradeJournal
                         await Report(owner, token);
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     return;
                 }
@@ -252,7 +252,7 @@ namespace TradeJournal
                     _rulesError = "enforcement error: " + e.Message; // never let it affect the platform
                 }
                 try { await Task.Delay(1000, token); }
-                catch (OperationCanceledException) { return; }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
             }
         }
 
@@ -266,7 +266,7 @@ namespace TradeJournal
             {
                 text = await owner.GetText("/api/atas/risk/rules", token);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 throw;
             }

@@ -27,7 +27,7 @@ namespace TradeJournal
     [Description("Sends closed trades from every connected account to RoninFlow (http://localhost:5173, or set Journal URL + Token for a journal on another computer).")]
     public class JournalSync : Indicator
     {
-        private const string SyncVersion = "1.6.0";
+        private const string SyncVersion = "1.6.1";
         internal const string AddonVersion = SyncVersion;
         private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
         private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -256,7 +256,7 @@ namespace TradeJournal
                 _queue.Add(dto);
         }
 
-        private List<HistoryMyTrade> Snapshot()
+        private async Task<List<HistoryMyTrade>> SnapshotAsync(CancellationToken token)
         {
             var stat = _statistics;
             if (stat == null)
@@ -271,7 +271,7 @@ namespace TradeJournal
                 }
                 catch (InvalidOperationException)
                 {
-                    Thread.Sleep(200);
+                    await Task.Delay(200, token);
                 }
             }
 
@@ -290,7 +290,7 @@ namespace TradeJournal
 
                     if (_fullSyncRequested || resendDue)
                     {
-                        var all = Snapshot().Select(ToDto).Where(d => d != null).Cast<TradeDto>().ToList();
+                        var all = (await SnapshotAsync(token)).Select(ToDto).Where(d => d != null).Cast<TradeDto>().ToList();
 
                         if (await PostBatches(all, token))
                         {
@@ -356,7 +356,7 @@ namespace TradeJournal
 
                     if (DateTime.UtcNow >= nextHeartbeat)
                     {
-                        var trades = Snapshot();
+                        var trades = await SnapshotAsync(token);
                         var heartbeat = new
                         {
                             version = SyncVersion,
@@ -370,20 +370,20 @@ namespace TradeJournal
                         nextHeartbeat = DateTime.UtcNow.AddSeconds(15);
                     }
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     return;
                 }
                 catch
                 {
-                    // Never let a sync problem affect the trading platform.
+                    // Never let a sync problem (including transient HttpClient timeouts) kill the loop or affect trading.
                 }
 
                 try
                 {
                     await Task.Delay(2000, token);
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     return;
                 }
@@ -421,7 +421,7 @@ namespace TradeJournal
                     if (!response.IsSuccessStatusCode)
                         return response.StatusCode == System.Net.HttpStatusCode.NotFound; // older journal without price data: drop
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     throw;
                 }
@@ -503,7 +503,7 @@ namespace TradeJournal
                     return; // an older journal without history downloads
                 answer = await reply.Content.ReadAsStringAsync();
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 throw;
             }
@@ -527,26 +527,37 @@ namespace TradeJournal
             }
             var oneMinute = minute > other * 3;
             var sent = 0;
-            if (oneMinute)
+            try
             {
-                var url = BaseUrl() + "/api/candles/ingest";
-                for (var k = 0; k < rows.Count; k += 5000)
+                if (oneMinute)
                 {
-                    var part = rows.Skip(k).Take(5000).ToArray();
-                    var payload = new { source = "atas", symbol, history = true, bars = part };
-                    using var content = new StringContent(JsonSerializer.Serialize(payload, Json), Encoding.UTF8, "application/json");
-                    using var response = await Send(url, content, token);
-                    if (!response.IsSuccessStatusCode)
-                        return; // try again on the next round
-                    sent += part.Length;
+                    var url = BaseUrl() + "/api/candles/ingest";
+                    for (var k = 0; k < rows.Count; k += 5000)
+                    {
+                        var part = rows.Skip(k).Take(5000).ToArray();
+                        var payload = new { source = "atas", symbol, history = true, bars = part };
+                        using var content = new StringContent(JsonSerializer.Serialize(payload, Json), Encoding.UTF8, "application/json");
+                        using var response = await Send(url, content, token);
+                        if (!response.IsSuccessStatusCode)
+                            return; // try again on the next round
+                        sent += part.Length;
+                    }
                 }
+                var done = new { source = "atas", symbol, first = rows[0][0], last = rows[rows.Count - 1][0], count = sent, oneMinute };
+                using (var doneBody = new StringContent(JsonSerializer.Serialize(done, Json), Encoding.UTF8, "application/json"))
+                using (var doneReply = await Send(BaseUrl() + "/api/candles/history/chart", doneBody, token))
+                {
+                }
+                _historySentCount = count;
             }
-            var done = new { source = "atas", symbol, first = rows[0][0], last = rows[rows.Count - 1][0], count = sent, oneMinute };
-            using (var doneBody = new StringContent(JsonSerializer.Serialize(done, Json), Encoding.UTF8, "application/json"))
-            using (var doneReply = await Send(BaseUrl() + "/api/candles/history/chart", doneBody, token))
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
+                throw;
             }
-            _historySentCount = count;
+            catch
+            {
+                // transient timeout or offline journal: try again on the next round
+            }
         }
 
         // ---------- ticks for the tick-by-tick replay ----------
@@ -598,7 +609,7 @@ namespace TradeJournal
                     return; // an older journal without tick replay
                 answer = await reply.Content.ReadAsStringAsync();
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 throw;
             }
@@ -723,7 +734,7 @@ namespace TradeJournal
                 using var response = await Send(url, content, token);
                 return response.IsSuccessStatusCode;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 throw;
             }

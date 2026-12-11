@@ -737,7 +737,7 @@ namespace TradeJournal
                 {
                     await Fetch(token);
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     return;
                 }
@@ -749,7 +749,7 @@ namespace TradeJournal
                 try { ComputeDay(); }
                 catch { }
                 try { await Task.Delay(3000, token); }
-                catch (OperationCanceledException) { return; }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
             }
         }
 

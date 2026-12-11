@@ -2,6 +2,12 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## 2.3.3
+
+- **ATAS Journal Sync no longer stops syncing after brief freezes (v1.6.1):** fixed a bug where a transient 10-second `HttpClient` timeout (for example during an ATAS thread-pool stall) threw `TaskCanceledException` and permanently exited the `JournalSync`, `RiskGuard`, and `RoninFlowHud` background loops until ATAS was restarted. Timeouts now retry automatically on the next cycle, and `Snapshot()` no longer blocks a thread-pool thread with `Thread.Sleep`.
+
+**Updating:** restart RoninFlow and reinstall the ATAS add-on with ATAS closed (Start menu → RoninFlow → Install platform add-ons → ATAS, or `npm run addon` from source), then reopen ATAS.
+
 ## 2.3.2
 
 - **Mental State vs Performance widget:** new dashboard widget (included on the Psychology dashboard and in the widget library) breaking down Net P&L, win rate, average trade, and edge blockers across your Daily Diary pre-session mood, sleep, focus, mood after, and execution ratings — with a 4–5 vs. 1–2 comparison strip.
