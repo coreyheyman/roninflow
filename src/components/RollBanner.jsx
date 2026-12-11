@@ -22,7 +22,10 @@ export default function RollBanner() {
   const x = items[0];
   const { st } = x;
   const urgent = st.phase === 'roll' || st.phase === 'expired';
-  const text = st.phase === 'soon' ? <>Contract roll: <b>{x.root}</b> moves from <b>{st.front.symbol}</b> to <b>{st.next.symbol}</b> on {fmtDate(st.front.roll)}{st.daysToRoll <= 1 ? (st.daysToRoll === 0 ? ' — today' : ' — tomorrow') : ` — in ${st.daysToRoll} days`}.</>
+  const text = st.phase === 'soon'
+    ? (st.reason === 'volume-wait'
+      ? <>Contract roll: <b>{x.root}</b> is in its roll window, but volume is still on <b>{st.front.symbol}</b> ({st.next.symbol} {Math.round((st.share || 0) * 100)}%).</>
+      : <>Contract roll: <b>{x.root}</b> moves from <b>{st.front.symbol}</b> to <b>{st.next.symbol}</b> around {fmtDate(st.front.roll)}{st.daysToRoll <= 1 ? (st.daysToRoll === 0 ? ' — today' : ' — tomorrow') : ` — in ${st.daysToRoll} days`}.</>)
     : st.phase === 'rolled' ? <><b>{x.root}</b>: <b>{st.switchTo.symbol}</b> is now the active contract{st.reason === 'volume' ? ` (${Math.round(st.share * 100)}% of the volume)` : ''} — make sure your charts and DOM are on it.</>
       : <>Your last <b>{x.root}</b> trade was on <b>{st.held.symbol}</b>, but {st.reason === 'volume' ? <><b>{st.switchTo.symbol}</b> now trades more ({Math.round(st.share * 100)}% of the volume)</> : <>volume moved to <b>{st.switchTo.symbol}</b> on {fmtDate(st.held.roll)}</>}{st.phase === 'expired' ? ` and ${st.held.symbol} has expired` : ''} — switch contracts.</>;
   const dismiss = () => setSetting('rollDismissed', [...dismissed, x.key].slice(-30));

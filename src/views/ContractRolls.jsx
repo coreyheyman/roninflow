@@ -68,7 +68,7 @@ export function tradedMarkets(trades, days = 120) {
 
 function Status({ st }) {
   const map = {
-    hold: ['ok', 'No roll yet'], early: ['ok', 'Already on the next one'], soon: ['warn', `Roll ${inDays(st.daysToRoll)}`],
+    hold: ['ok', 'No roll yet'], early: ['ok', 'Already on the next one'], soon: ['warn', st.reason === 'volume-wait' ? 'Roll window' : `Roll ${inDays(st.daysToRoll)}`],
     roll: ['bad', 'Switch now'], expired: ['bad', 'Expired — switch'], rolled: ['warn', 'Just rolled'],
   };
   const [cls, text] = map[st.phase] || map.hold;
@@ -109,7 +109,14 @@ function RollCard({ root, traded, onRemove, vol }) {
       {heldOld && (
         <div className="roll-warn bad"><TriangleAlert size={14} /> Your last {root} trade was on <b>{st.held.symbol}</b> — {st.reason === 'volume' ? <><b>{st.switchTo.symbol}</b> now trades more ({Math.round(st.share * 100)}% of the last session’s volume)</> : <>volume moved to <b>{st.switchTo.symbol}</b> on {fmtDate(st.held.roll)}</>}{st.phase === 'expired' ? ` and ${st.held.symbol} has stopped trading` : ''}. Switch your charts, DOM and orders.</div>
       )}
-      {st.phase === 'soon' && <div className="roll-warn warn"><CalendarClock size={14} /> Volume moves to <b>{st.next.symbol}</b> on {fmtDate(st.front.roll)} ({inDays(st.daysToRoll)}). Switch your charts and DOM that morning.</div>}
+      {st.phase === 'soon' && (
+        <div className="roll-warn warn">
+          <CalendarClock size={14} />{' '}
+          {st.reason === 'volume-wait'
+            ? <>Roll window — volume is still on <b>{st.front.symbol}</b> ({st.next.symbol} {Math.round((st.share || 0) * 100)}%). Switch once volume moves over, before {fmtDate(st.front.last)}.</>
+            : <>Volume moves to <b>{st.next.symbol}</b> around {fmtDate(st.front.roll)} ({inDays(st.daysToRoll)}). Switch your charts and DOM once volume moves over.</>}
+        </div>
+      )}
       {st.phase === 'rolled' && <div className="roll-warn warn"><CalendarClock size={14} /> {st.reason === 'volume' ? <><b>{st.switchTo.symbol}</b> now trades more than {st.front.symbol === st.switchTo.symbol ? 'the old contract' : st.front.symbol} — switch your charts and DOM.</> : <>{root} rolled to <b>{st.front.symbol}</b> {inDays(-st.daysSinceRoll)} — make sure your charts and DOM are on it.</>}</div>}
       <VolumeSplit vol={vol} />
       <Timeline st={st} />

@@ -5,8 +5,8 @@ import { contractDates, parseSymbol, rollStatus, holidays, contracts } from '../
 const at = (s) => new Date(`${s}T15:00:00Z`);
 
 test('known exchange dates', () => {
-  assert.deepEqual(contractDates('ES', 2025, 11), { last: '2025-12-19', roll: '2025-12-11', lastLabel: 'Last trading day' }); // CME roll date for ESZ5
-  assert.equal(contractDates('NQ', 2026, 11).roll, '2026-12-10');
+  assert.deepEqual(contractDates('ES', 2025, 11), { last: '2025-12-19', roll: '2025-12-15', lastLabel: 'Last trading day' }); // CME roll date for ESZ5 (Monday before 3rd Friday)
+  assert.equal(contractDates('NQ', 2026, 11).roll, '2026-12-14');
   assert.equal(contractDates('NQ', 2026, 11).last, '2026-12-18');
   assert.equal(contractDates('CL', 2026, 0).last, '2025-12-19'); // CLF6: the 25th is Christmas
   assert.equal(contractDates('GC', 2026, 11).last, '2026-11-30'); // GCZ6 first notice
@@ -27,24 +27,24 @@ test('symbols in the forms platforms use', () => {
 
 test('what to do with the contract you hold', () => {
   assert.equal(rollStatus('NQZ6', at('2026-11-25')).phase, 'hold');
-  const soon = rollStatus('NQZ6', at('2026-12-07'));
+  const soon = rollStatus('NQZ6', at('2026-12-11'));
   assert.equal(soon.phase, 'soon');
   assert.equal(soon.switchTo.symbol, 'NQH7');
   assert.equal(soon.daysToRoll, 3);
-  const roll = rollStatus('NQZ6', at('2026-12-11'));
+  const roll = rollStatus('NQZ6', at('2026-12-15'));
   assert.equal(roll.phase, 'roll');
   assert.equal(roll.switchTo.symbol, 'NQH7');
   assert.equal(rollStatus('NQZ6', at('2026-12-21')).phase, 'expired');
   assert.equal(rollStatus('NQH7', at('2026-12-01')).phase, 'early');
-  assert.equal(rollStatus('MNQZ26', at('2026-12-11')).switchTo.symbol, 'MNQH27'); // keeps the 2-digit style
+  assert.equal(rollStatus('MNQZ26', at('2026-12-15')).switchTo.symbol, 'MNQH27'); // keeps the 2-digit style
   assert.equal(rollStatus('NQ', at('2026-11-25')).front.symbol, 'NQZ6');
   assert.equal(rollStatus('CL', at('2026-11-25')).front.symbol, 'CLF7');
   assert.equal(contracts('GC', at('2026-11-25')).every((c) => 'GJMQVZ'.includes('FGHJKMNQUVXZ'[c.month])), true);
 });
 
 test('a market without a contract month still gets the roll window', () => {
-  assert.equal(rollStatus('NQ', at('2026-12-08')).phase, 'soon');
-  const r = rollStatus('NQ', at('2026-12-11'));
+  assert.equal(rollStatus('NQ', at('2026-12-11')).phase, 'soon');
+  const r = rollStatus('NQ', at('2026-12-15'));
   assert.equal(r.phase, 'rolled');
   assert.equal(r.switchTo.symbol, 'NQH7');
   assert.equal(rollStatus('NQ', at('2026-12-20')).phase, 'hold');
@@ -67,4 +67,19 @@ test('volume moving to the next contract triggers the switch before the calendar
   // no data: unchanged
   assert.equal(rollAdvice(st, null).phase, 'soon');
   assert.equal(sessionVolumes(null, Date.now()).last, null);
+
+  // after calendar roll date, if volume is STILL overwhelmingly on the expiring contract and >1 day before expiry,
+  // hold Trade today on the liquid contract as a roll window rather than pushing into a 1%-volume contract
+  const pastCal = rollStatus('MNQ', at('2026-12-15'));
+  assert.equal(pastCal.phase, 'rolled');
+  const stillOld = { a: { symbol: 'MNQZ6', year: 2026, month: 11, last: 4100000 }, b: { symbol: 'MNQH7', year: 2027, month: 2, last: 33000 } };
+  const heldBack = rollAdvice(pastCal, { ...stillOld, ...compare(stillOld.a, stillOld.b) });
+  assert.equal(heldBack.front.symbol, 'MNQZ6');
+  assert.equal(heldBack.next.symbol, 'MNQH7');
+  assert.equal(heldBack.phase, 'soon');
+  assert.equal(heldBack.reason, 'volume-wait');
+
+  // 1 day before expiry (Dec 17 vs Dec 18 expiry): backstop kicks in even if volume lagged
+  const nearExp = rollStatus('MNQZ6', at('2026-12-17'));
+  assert.equal(rollAdvice(nearExp, { ...stillOld, ...compare(stillOld.a, stillOld.b) }).phase, 'roll');
 });

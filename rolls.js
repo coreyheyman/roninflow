@@ -3,8 +3,8 @@
 // used by Macro → Contract Rolls, the journal's roll reminder and the RoninFlow Suite on your chart.
 //
 // "Roll date" is when volume and open interest move to the next contract — the day to switch. For stock index futures
-// that's CME's published roll date: the Thursday 8 days before expiry. For physically delivered markets it's a couple of
-// business days before first notice (metals, Treasuries, grains) or a week before the last trading day (energy).
+// that's CME's official roll date: the Monday 4 days before the 3rd Friday expiry. For physically delivered markets
+// it's a couple of business days before first notice (metals, Treasuries, grains) or a week before the last trading day (energy).
 
 export const MONTH_CODES = 'FGHJKMNQUVXZ';
 export const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -37,7 +37,7 @@ export const PRODUCTS = {
 };
 const ROOTS = Object.keys(PRODUCTS).sort((a, b) => b.length - a.length);
 export const RULE_TEXT = {
-  index: 'Stock index futures expire on the 3rd Friday of March, June, September and December. Volume moves to the next contract on CME’s roll date — the Thursday 8 days before expiry.',
+  index: 'Stock index futures expire on the 3rd Friday of March, June, September and December. CME’s official roll date is the Monday before expiry, when volume typically moves to the next contract.',
   fx: 'Currency futures stop trading 2 business days before the 3rd Wednesday of the contract month. Volume usually moves about a week before.',
   notice: 'Physically delivered: first notice day is the last business day of the month before the contract month, and traders roll a couple of business days before it to avoid delivery.',
   crude: 'Crude stops trading 3 business days before the 25th of the month before delivery. Most volume moves about a week before that.',
@@ -78,7 +78,7 @@ export function contractDates(root, year, month) {
   if (!p) return null;
   let last, roll, lastLabel = 'Last trading day';
   switch (p.rule) {
-    case 'index': last = prevBiz(nthWeekday(year, month, 5, 3)); roll = prevBiz(addDays(nthWeekday(year, month, 5, 3), -8)); break;
+    case 'index': last = prevBiz(nthWeekday(year, month, 5, 3)); roll = prevBiz(addDays(nthWeekday(year, month, 5, 3), -4)); break;
     case 'fx': last = bizBack(nthWeekday(year, month, 3, 3), 2); roll = bizBack(last, 5); break;
     case 'notice': last = prevBiz(D(year, month, 0)); roll = bizBack(last, 2); lastLabel = 'First notice day'; break;
     case 'crude': { const d25 = D(year, month - 1, 25); last = bizBack(isBusinessDay(d25) ? d25 : prevBiz(d25), 3); roll = bizBack(last, 5); break; }
@@ -161,19 +161,32 @@ export function rollStatus(symOrRoot, now = new Date(), { soonDays = 7 } = {}) {
 /**
  * The calendar status sharpened by where the volume actually is (vol: rollvol.js's comparison of the expiring contract
  * `a` with the next one `b`). Once the next contract trades more than the current one, that's the moment to switch —
- * often a day or two before the calendar roll date for physically delivered markets. Adds share (the next contract's
- * part of the latest session's volume) and reason ('volume' | 'calendar').
+ * even before the calendar roll date. Conversely, if the calendar roll date has passed but live volume is still on the
+ * expiring contract (and expiry/first-notice isn't imminent), keep `front` on the liquid contract as a roll window
+ * (`reason: 'volume-wait'`) instead of pushing traders onto a thinly traded next month.
  */
 export function rollAdvice(st, vol) {
   if (!st) return st;
   const valid = vol && !vol.error && vol.a && vol.b && vol.leader;
   if (!valid) return { ...st, reason: st.phase === 'hold' || st.phase === 'early' ? null : 'calendar', share: null, vol: null };
   const same = (c, v) => c && v && c.year === v.year && c.month === v.month;
+  const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
   const out = { ...st, share: vol.share, vol, reason: st.phase === 'hold' || st.phase === 'early' ? null : 'calendar' };
   const holding = st.held || st.front; // without a contract month, assume the calendar front
   if (vol.leader === 'next' && same(holding, vol.a)) {
-    const to = st.held ? (st.switchTo && same(st.switchTo, vol.b) ? st.switchTo : { ...st.next, ...(same(st.next, vol.b) ? {} : { symbol: vol.b.symbol }) }) : (same(st.front, vol.b) ? st.front : st.next);
-    return { ...out, phase: st.held ? (st.phase === 'expired' ? 'expired' : 'roll') : 'rolled', switchTo: to, reason: 'volume' };
+    const to = st.held
+      ? (st.switchTo && same(st.switchTo, vol.b) ? st.switchTo : { ...st.next, ...(same(st.next, vol.b) ? {} : { symbol: vol.b.symbol }) })
+      : (same(st.front, vol.b) ? st.front : st.next);
+    return { ...out, front: st.held ? st.front : to, phase: st.held ? (st.phase === 'expired' ? 'expired' : 'roll') : 'rolled', switchTo: to, reason: 'volume' };
+  }
+  // Calendar roll date passed, but the expiring contract still leads volume and has >1 day left before expiry/first notice:
+  // stay on the liquid contract and show a roll-window warning rather than telling the trader to switch early.
+  if (vol.leader === 'current' && st.prev && same(st.prev, vol.a) && same(st.front, vol.b) && st.phase !== 'expired' && days(st.today, st.prev.last) > 1) {
+    const liquid = st.prev;
+    const next = st.front;
+    const base = { ...out, front: liquid, next, daysToRoll: days(st.today, liquid.roll), daysToLast: days(st.today, liquid.last) };
+    if (st.held && same(st.held, next)) return { ...base, phase: 'early', switchTo: null, reason: null };
+    return { ...base, phase: 'soon', switchTo: next, reason: 'volume-wait' };
   }
   return out;
 }

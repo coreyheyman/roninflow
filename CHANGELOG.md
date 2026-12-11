@@ -2,6 +2,12 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## 2.3.4
+
+- **Accurate stock index roll dates & volume-aware roll window:** moved stock index futures roll dates (`ES`, `MES`, `NQ`, `MNQ`, `RTY`, `M2K`, `YM`, `MYM`, `EMD`, `NKD`) to CME's official roll date — the Monday before the 3rd Friday expiry — instead of 4 days early on Thursday. If a calendar roll date passes while live volume is still overwhelmingly on the expiring contract (with more than 1 day left before expiry/first notice), Contract Rolls and the roll banner now keep **Trade today** on the liquid contract with a **Roll window** indicator until volume actually shifts over.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall in ATAS.
+
 ## 2.3.3
 
 - **ATAS Journal Sync no longer stops syncing after brief freezes (v1.6.1):** fixed a bug where a transient 10-second `HttpClient` timeout (for example during an ATAS thread-pool stall) threw `TaskCanceledException` and permanently exited the `JournalSync`, `RiskGuard`, and `RoninFlowHud` background loops until ATAS was restarted. Timeouts now retry automatically on the next cycle, and `Snapshot()` no longer blocks a thread-pool thread with `Thread.Sleep`.
