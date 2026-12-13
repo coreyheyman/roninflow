@@ -161,13 +161,14 @@ async function polygonTrades(key, ticker, from, to) {
 const isFutures = (symbol) => !/(-PERP|-SPOT|-SWAP|USDT|USDC|\/|:)/i.test(String(symbol)) && (ROOTS.includes(rootOf(symbol)) || /^[A-Z0-9]{1,4}[FGHJKMNQUVXZ]\d{1,2}$/.test(String(symbol).toUpperCase()));
 
 // Which contract month is the front (most traded) one on a date, by the exchange's usual roll:
-//   equity index (ES, NQ, YM, RTY + micros): Mar / Jun / Sep / Dec, rolled 8 days before the 3rd Friday
+//   equity index (ES, NQ, YM, RTY + micros): Mar / Jun / Sep / Dec, rolled on CME's roll date, the Monday before the
+//   3rd Friday expiry (as Contract Rolls uses)
 //   crude / natural gas: every month, rolled around the 19th (crude) / 24th (gas) of the month before delivery
 //   gold: Feb / Apr / Jun / Aug / Oct / Dec · silver & copper: Mar / May / Jul / Sep / Dec — rolled around the 25th
 //   of the month before. Treasuries: Mar / Jun / Sep / Dec, rolled at the end of the month before.
 // Anything else isn't worked out (the contract you last traded is used for ~25 days either side).
 const ROLL = {
-  quarterlyIndex: { months: [3, 6, 9, 12], roll: (y, m) => { const first = new Date(Date.UTC(y, m - 1, 1)); return new Date(Date.UTC(y, m - 1, 1 + ((5 - first.getUTCDay() + 7) % 7) + 14 - 8)); } },
+  quarterlyIndex: { months: [3, 6, 9, 12], roll: (y, m) => { const first = new Date(Date.UTC(y, m - 1, 1)); return new Date(Date.UTC(y, m - 1, 1 + ((5 - first.getUTCDay() + 7) % 7) + 14 - 4)); } },
   crude: { months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], roll: (y, m) => new Date(Date.UTC(y, m - 2, 19)) },
   gas: { months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], roll: (y, m) => new Date(Date.UTC(y, m - 2, 24)) },
   gold: { months: [2, 4, 6, 8, 10, 12], roll: (y, m) => new Date(Date.UTC(y, m - 2, 25)) },

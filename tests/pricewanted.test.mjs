@@ -244,14 +244,14 @@ test('history download: weeks newest first with the right contracts, roll days t
   assert.equal(j.status, 'done');
   assert.equal(j.reason, 'start');
   assert.ok(j.oldest >= '2026-07-27' && j.oldest <= '2026-08-03', `oldest week ${j.oldest}`);
-  assert.ok(seen.has('MNQ|MNQ 12-26') && seen.has('MNQ|MNQ 09-26'), 'December, then September before the Sep 10 roll');
+  assert.ok(seen.has('MNQ|MNQ 12-26') && seen.has('MNQ|MNQ 09-26'), 'December, then September before the Sep 14 roll');
   assert.ok(seen.has('MNQ~roll|MNQ 09-26'), 'the old contract on the roll day');
-  assert.ok(j.rolls.some((r) => r.date === '2026-09-10'));
+  assert.ok(j.rolls.some((r) => r.date === '2026-09-14'));
   const s = h.history.continuous('MNQ', '2026-09-01', '2026-09-20');
-  const before = s.t.findIndex((t) => t >= j.rolls.find((r) => r.date === '2026-09-10').from);
+  const before = s.t.findIndex((t) => t >= j.rolls.find((r) => r.date === '2026-09-14').from);
   assert.equal(s.c[0], 110, 'bars before the roll move up by the gap (100 − 90)');
   assert.equal(s.c[before], 100, 'the new contract is unchanged');
-  assert.deepEqual(s.rolls.map((r) => [r.date, r.adj]), [['2026-09-10', 10]]);
+  assert.deepEqual(s.rolls.map((r) => [r.date, r.adj]), [['2026-09-14', 10]]);
   assert.equal(h.history.continuous('MNQ', '2026-09-01', '2026-09-20', false).c[0], 100);
 });
 
