@@ -66,12 +66,16 @@ export function holdStats(list) {
 }
 export const fmtHold = (sec) => {
   sec = Math.round(sec || 0);
-  const h = Math.floor(sec / 3600);
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
+  if (d) return `${d}d ${h}h ${m}m`; // long holds: 2d 5h 44m, not 53h 44m
   if (h) return `${h}h ${m}m`;
   return `${m}m ${pad(s)}s`;
 };
+/** Date and time together, e.g. "Mar 4, 2025 · 9:31 AM" (blank for a missing time). */
+export const fmtDateTime = (iso) => (iso ? `${fmtDate(iso)} · ${fmtTime12(iso)}` : '');
 export const fmtDuration = (sec) => {
   const h = Math.floor(sec / 3600);
   const m = Math.round((sec % 3600) / 60);

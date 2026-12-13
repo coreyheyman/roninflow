@@ -2,6 +2,10 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+- **Entry & exit date and time:** the trade panel shows when you entered and exited (date and time), and the trade table has Entry Date & Time and Exit Date & Time columns (turn them on from the columns menu). Exit Time also shows the date when a trade closed on a different day.
+- **Hold time in days:** long holds read as days, hours and minutes (2d 5h 44m, 738d 0h 1m) instead of total hours, in the table, trade panel, dashboard and diary.
+
 ## 2.3.5
 - **Fixed:** charts for stock and ETF trades (QQQM, SPY, AAPL… e.g. from a Fidelity, Schwab or Robinhood import) failed with “No data found, symbol may be delisted” — Yahoo was asked for a futures contract (QQQM=F). Stocks and ETFs now load by their own ticker, crypto as BTC-USD and forex as EURUSD=X; tickers that only start like a futures root (ESPR, SILJ) are no longer mistaken for one, and TradeStation's “/ES” style works.
 

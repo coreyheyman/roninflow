@@ -5,7 +5,7 @@ import { Trash, Pencil, ImagePlus, Clock, Check, X, Plus, MessageCircle, Chevron
 import { HOST, WindowControls } from './HostWindow';
 import { useStore } from '../store/store';
 import { Modal, ModalHead, Drawer, Money, Stars, Seg, useToast, Confirm, fileToDataUrl } from './ui';
-import { computePnl, fmtDate, fmtTime12, fmtHold, holdSeconds, POINT_VALUE, pad, fmtMoney, fmtPx } from '../lib/stats';
+import { computePnl, fmtDate, fmtTime12, fmtDateTime, fmtHold, holdSeconds, POINT_VALUE, pad, fmtMoney, fmtPx } from '../lib/stats';
 import { BlockerPicker, LabelListEditor } from './Playbook';
 import { Lightbox } from './Gallery';
 import { shotSrc } from '../lib/shotMatch';
@@ -317,6 +317,8 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
             <Stat k={t.fills?.length > 1 ? 'Avg entry' : 'Entry price'} v={fmtPx(t.entryPrice)} />
             <Stat k={t.fills?.length > 1 ? 'Avg exit' : 'Exit price'} v={fmtPx(t.exitPrice)} />
             <Stat k="Quantity" v={t.fills?.length > 1 ? `${t.qty} (${t.fills.length} fills)` : t.qty} />
+            <Stat k="Entered" v={t.entry ? <span title={fmtDateTime(t.entry)}>{fmtDate(t.entry)}<br /><span className="muted" style={{ fontSize: 12.5 }}>{fmtTime12(t.entry)}</span></span> : <span className="muted2">—</span>} />
+            <Stat k="Exited" v={t.exit ? <span title={fmtDateTime(t.exit)}>{fmtDate(t.exit)}<br /><span className="muted" style={{ fontSize: 12.5 }}>{fmtTime12(t.exit)}</span></span> : <span className="muted2">Open</span>} />
             <Stat k="Hold time" v={<span className="row gap6"><Clock size={13} />{fmtHold(holdSeconds(t))}</span>} />
             <Stat k="Fees" v={<Money v={t.fees || 0} />} />
             <Stat k="Account" v={<span className="truncate" style={{ display: 'block' }}>{acct?.name || t.accountId}</span>} />

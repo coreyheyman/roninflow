@@ -7,7 +7,7 @@ import { TradeFormModal, TradeDrawer } from '../components/TradeForms';
 import { PnlCalendar } from '../components/Calendar';
 import { useOpenDay } from '../lib/dayPopup';
 import ImportModal from '../components/ImportModal';
-import { inRange, sortByEntry, fmtDate, fmtTime12, groupByDay, holdSeconds, fmtHold, summarize, pfText } from '../lib/stats';
+import { inRange, sortByEntry, fmtDate, fmtTime12, fmtDateTime, groupByDay, holdSeconds, fmtHold, summarize, pfText } from '../lib/stats';
 
 const COLS = [
   { id: 'symbol', label: 'Pair', get: (t) => t.symbol },
@@ -15,6 +15,8 @@ const COLS = [
   { id: 'date', label: 'Date', get: (t) => t.entry },
   { id: 'entry', label: 'Entry Time', get: (t) => t.entry.slice(11) },
   { id: 'exit', label: 'Exit Time', get: (t) => t.exit.slice(11) },
+  { id: 'entryAt', label: 'Entry Date & Time', get: (t) => t.entry, hidden: true },
+  { id: 'exitAt', label: 'Exit Date & Time', get: (t) => t.exit, hidden: true },
   { id: 'account', label: 'Account', get: (t) => t.accountId },
   { id: 'qty', label: 'Qty', get: (t) => t.qty, hidden: true },
   { id: 'hold', label: 'Hold', get: holdSeconds, hidden: true },
@@ -66,7 +68,9 @@ export default function Journal({ sub }) {
       case 'direction': return <span className={`dir ${t.direction}`}>{t.direction}</span>;
       case 'date': return fmtDate(t.entry);
       case 'entry': return fmtTime12(t.entry);
-      case 'exit': return fmtTime12(t.exit);
+      case 'exit': return t.exit && String(t.exit).slice(0, 10) !== String(t.entry).slice(0, 10) ? <span title={fmtDateTime(t.exit)}>{fmtTime12(t.exit)} <span className="muted" style={{ fontSize: 11.5 }}>{fmtDate(t.exit)}</span></span> : fmtTime12(t.exit); // closed on another day: say which
+      case 'entryAt': return fmtDateTime(t.entry);
+      case 'exitAt': return fmtDateTime(t.exit);
       case 'account': return t.accountId;
       case 'qty': return t.qty;
       case 'hold': return fmtHold(holdSeconds(t));
