@@ -55,7 +55,21 @@ export function nextChange(windows, days, now, wd) {
 export function createRiskHandler(dataDir, { log = () => {}, now = () => Date.now() } = {}) {
   const file = path.join(dataDir, 'atas-sync', 'risk.json');
   let rules = readJson(file, { tz: '', accounts: [], tiers: {}, at: 0 });
-  let status = null; // the add-on's last report (kept in memory)
+  // each platform's last report (ATAS's Journal Sync, RoninFlowX's …), kept in memory; `status` is them combined
+  const statuses = {};
+  let status = null;
+  /** The reports as one: the platforms enforcing right now (their accounts together), else the latest report. */
+  function combined() {
+    const fresh = Object.values(statuses).filter((x) => now() - x.receivedAt < 30000);
+    const on = fresh.filter((x) => x.enforcing).sort((a, b) => b.receivedAt - a.receivedAt);
+    if (on.length > 1) {
+      const seen = new Set();
+      const accounts = on.flatMap((x) => x.accounts || []).filter((a) => a && !seen.has(a.account) && seen.add(a.account));
+      return { ...on[0], accounts, platforms: on.map((x) => x.platform || 'ATAS'), guard: on.every((x) => x.guard !== false) };
+    }
+    if (on.length) return { ...on[0], platforms: [on[0].platform || 'ATAS'] };
+    return Object.values(statuses).sort((a, b) => b.receivedAt - a.receivedAt)[0] || null;
+  }
   const lockFile = path.join(dataDir, 'atas-sync', 'locks.json');
   const saved = readJson(lockFile, {});
   // account → { day: dayStartUtc, flatten, at }: blocked from the HUD; pauses: rules paused for the day; clears: when a
@@ -112,7 +126,9 @@ export function createRiskHandler(dataDir, { log = () => {}, now = () => Date.no
       }
       if (route === '/status' && req.method === 'POST') {
         const b = await body(req);
-        status = { ...b, receivedAt: now() };
+        const platform = String(b.platform || 'ATAS').slice(0, 40);
+        statuses[platform] = { ...b, platform, receivedAt: now() };
+        status = combined();
         return send(res, 200, { ok: true });
       }
       if (route === '/lock' && req.method === 'POST') {
@@ -150,6 +166,7 @@ export function createRiskHandler(dataDir, { log = () => {}, now = () => Date.no
       if (route === '/status' && req.method === 'GET') {
         const r = forAddon();
         const today = (m) => Object.entries(m).filter(([, v]) => v?.day === r.dayStartUtc).map(([id, v]) => ({ account: id, at: v.at || 0, flatten: !!v.flatten }));
+        status = combined();
         return send(res, 200, { status, rules: r, blocks: { manual: today(locks), paused: today(pauses) } });
       }
       return send(res, 404, { error: 'not found' });
@@ -158,6 +175,6 @@ export function createRiskHandler(dataDir, { log = () => {}, now = () => Date.no
     }
   }
   /** For the HUD: the rules as the add-on sees them, every account's tier, and the add-on's last report. */
-  handler.snapshot = () => ({ rules: forAddon(), tiers: rules.tiers || {}, status });
+  handler.snapshot = () => ({ rules: forAddon(), tiers: rules.tiers || {}, status: (status = combined()) });
   return handler;
 }

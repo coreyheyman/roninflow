@@ -133,13 +133,15 @@ export function tradesWindow(trades) {
   return Number.isFinite(a) ? { from: a - 30 * 60e3, to: b + 2 * 60e3 } : null;
 }
 
+/** Platforms that record working orders (ATAS's Journal Sync, RoninFlowX's). */
+const PLAN_SOURCES = new Set(['atas', 'roninflowx']);
 const SETTLE = 10 * 60e3; // wait for the add-on to send the orders after a trade closes
 
 /** The trades still waiting for a plan, grouped by account, symbol and day. */
 export function pendingPlanGroups(trades, now = Date.now(), since = null) {
   const groups = new Map();
   for (const t of trades) {
-    if (t.source !== 'atas' || t.plan !== undefined || !t.entry) continue;
+    if (!PLAN_SOURCES.has(t.source) || t.plan !== undefined || !t.entry) continue;
     const end = Date.parse(t.exit || t.entry);
     if (!(now - end > SETTLE) || now - end > 30 * 86400e3) continue;
     if (since != null && Date.parse(t.entry) < since) continue;

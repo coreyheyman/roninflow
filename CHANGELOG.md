@@ -2,6 +2,12 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+
+- **RoninFlowX support:** your own platform is a live connector now. Journal Sync is built into the RoninFlowX desktop app and does everything it does in ATAS: every fill on every account (Rithmic, Interactive Brokers and the simulated ones) is paired into trades, with live balances, working orders (stops and targets in replays, trade plans), 1-minute candles and ticks from its live feed, and risk enforcement. The RoninFlow Suite runs on its charts too. Accounts keep their broker names, so they land on the same journal accounts as before.
+- **Risk enforcement with two platforms:** ATAS and RoninFlowX can both enforce at once. Settings → Risk enforcement shows which platform is reporting, and combines their accounts.
+- **Price data:** stock index futures switch to the next contract on CME's roll date (the Monday before expiry) in price data and replays, matching Contract Rolls.
+
 ## 2.3.4
 
 - **Accurate stock index roll dates & volume-aware roll window:** moved stock index futures roll dates (`ES`, `MES`, `NQ`, `MNQ`, `RTY`, `M2K`, `YM`, `MYM`, `EMD`, `NKD`) to CME's official roll date — the Monday before the 3rd Friday expiry — instead of 4 days early on Thursday. If a calendar roll date passes while live volume is still overwhelmingly on the expiring contract (with more than 1 day left before expiry/first notice), Contract Rolls and the roll banner now keep **Trade today** on the liquid contract with a **Roll window** indicator until volume actually shifts over.

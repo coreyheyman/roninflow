@@ -20,6 +20,17 @@ const VM_NOTE = 'Trading in a Windows virtual machine on this Mac (Parallels, VM
 export const CONNECTORS = [
   // live add-ons
   { id: 'atas', name: 'ATAS', group: 'live', status: 'ready', blurb: 'Journal Sync indicator: live fills, account balances and open P&L, plus the RoninFlow Suite indicator on your charts.' },
+  { id: 'roninflowx', name: 'RoninFlowX', group: 'live', status: 'ready', blurb: 'Your own platform: Journal Sync is built into the RoninFlowX desktop app — every fill on every account (Rithmic, Interactive Brokers, simulated), balances, working orders, price data and risk enforcement, plus the RoninFlow Suite on its charts.',
+    setup: [
+      ['Update RoninFlowX', 'Rebuild it once with the RoninFlow add-on in it (the engine, the desktop app and the charts). Nothing to install inside the platform afterwards.'],
+      ['Open RoninFlowX from its desktop shortcut', 'Journal Sync starts with the desktop app and sends to RoninFlow on this PC (http://localhost:5173). This card turns green within 15 seconds.'],
+      ['Check the settings', 'On any chart: Indicators → RoninFlow Suite → Journal Sync. Set your commission per contract per side there (Rithmic and IB fills don’t carry it), switch on risk enforcement if you want it, and see what has been sent.'],
+      ['Add RoninFlow Suite to a chart (optional)', 'Indicators → RoninFlow Suite: the account panel with your risk tier and buffer, gamma levels, news with pop-ups, event markers, alerts, your executions (click one to review it here), working orders with R:R and goal levels.'],
+    ],
+    notes: [
+      'Journal on another computer (home server)? Indicators → RoninFlow Suite → Journal Sync: set the RoninFlow address and the token under Webhook / API.',
+      'Accounts are named as your broker names them (the R: / I: prefixes RoninFlowX uses are dropped), so trades from the same accounts in ATAS land on the same journal accounts.',
+    ] },
   { id: 'ninjatrader', name: 'NinjaTrader 8', group: 'live', status: 'ready', blurb: 'NinjaScript add-on: live executions and balances from any NinjaTrader connection.',
     setup: [
       ['Install the add-on', `${ADDON_WIN('NinjaTrader 8', 'npm run addon:nt')} It copies the add-on into Documents\\NinjaTrader 8\\bin\\Custom\\AddOns and creates a settings file.`],
@@ -328,6 +339,7 @@ export const CONNECTORS = [
 // every live add-on also sends the 1-minute price data for the diary's execution charts
 const PRICE_NOTES = {
   atas: 'Price data for the diary charts: the indicator sends the bars of the chart it’s on — keep it on a 1-minute chart of what you trade.',
+  roninflowx: 'Price data for the diary charts: 1-minute candles and tick data straight from RoninFlowX’s live feed (dxFeed / Rithmic, or the delayed CME candles) — never its simulator or replays — and the days you traded that are still missing, while the engine still has them.',
   ninjatrader: 'Price data for the diary charts: for each day you traded it loads the 1-minute bars from your NinjaTrader data connection and sends them — no extra data service needed.',
   quantower: 'Price data for the diary charts: for each day you traded it loads the 1-minute bars from your Quantower connection and sends them while it runs.',
   sierrachart: 'Price data for the diary charts: for each day you traded it opens a hidden 1-minute chart of that contract, reads the bars and sends them. The symbol is built from your chart’s (e.g. MNQZ25 + “_FUT_CME”).',

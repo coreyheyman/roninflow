@@ -50,6 +50,8 @@ export default function RiskEnforce() {
   const tierDll = Number(r?.tier.dailyLL) || 0;
   const st = live?.status;
   const fresh = st && Date.now() - st.receivedAt < 20e3;
+  const plats = (st?.platforms?.length ? st.platforms : [st?.platform || 'ATAS']).join(' and ');
+  const plat = st?.platform || 'ATAS';
   const acc = st?.accounts?.find((a) => a.account === id);
   const inRules = live?.rules?.accounts?.find((a) => a.account === id);
   const windows = cfg.windows || [];
@@ -64,16 +66,16 @@ export default function RiskEnforce() {
   return (
     <div className="col gap16 re">
       <div className="muted" style={{ fontSize: 13 }}>
-        RoninFlow can hold ATAS to your risk plan: the Journal Sync add-on sets each account’s ATAS Risk Management to its current tier, and blocks new orders (closing a position still works) when a rule below is broken — and, if you choose, flattens the account when its daily loss limit or profit target is hit — on every connected account, copy-trade followers included, whether or not a chart has it selected.
+        RoninFlow can hold ATAS and RoninFlowX to your risk plan: Journal Sync sets each account’s own risk settings (ATAS Risk Management, RoninFlowX’s risk rules) to its current tier, and blocks new orders (closing a position still works) when a rule below is broken — and, if you choose, flattens the account when its daily loss limit or profit target is hit — on every connected account, copy-trade followers included, whether or not a chart has it selected.
       </div>
 
       <div className={`re-addon ${fresh && st.enforcing ? 'ok' : 'warn'}`}>
         {fresh && st.enforcing ? <ShieldCheck size={15} /> : <TriangleAlert size={15} />}
         <div>
           {!st && <>Journal Sync hasn’t reported yet. Update the add-on (Start menu → RoninFlow → Install platform add-ons → ATAS), then in ATAS open Journal Sync’s settings and switch on <b>Enforce RoninFlow risk rules</b>.</>}
-          {st && !fresh && <>Journal Sync last reported {ago(st.receivedAt)} — is ATAS open with a chart that has Journal Sync on it?</>}
-          {fresh && !st.enforcing && <>Journal Sync is connected (version {st.version}), but <b>Enforce RoninFlow risk rules</b> is off in its settings in ATAS.</>}
-          {fresh && st.enforcing && <>Enforcing in ATAS (Journal Sync {st.version}){st.guard ? '' : ' — '}{!st.guard && <span className="neg">couldn’t hook into ATAS’s order check: {st.guardError || 'unknown reason'} — rules are enforced by closing positions instead</span>}{st.rms === false && <span className="neg"> · couldn’t reach ATAS Risk Management: {st.rmsError || 'unknown reason'}</span>}</>}
+          {st && !fresh && <>Journal Sync last reported {ago(st.receivedAt)} — is {plat} open{plat === 'ATAS' ? ' with a chart that has Journal Sync on it' : ''}?</>}
+          {fresh && !st.enforcing && <>Journal Sync is connected ({plat}, version {st.version}), but <b>Enforce RoninFlow risk rules</b> is off in its settings{plat === 'RoninFlowX' ? ' (Indicators → RoninFlow Suite → Journal Sync · risk)' : ' in ATAS'}.</>}
+          {fresh && st.enforcing && <>Enforcing in {plats} (Journal Sync {st.version}){st.guard ? '' : ' — '}{!st.guard && <span className="neg">couldn’t hook into {plat}’s order check: {st.guardError || 'unknown reason'} — rules are enforced by closing positions instead</span>}{st.rms === false && <span className="neg"> · couldn’t reach {plat}’s risk settings: {st.rmsError || 'unknown reason'}</span>}</>}
         </div>
       </div>
 
@@ -168,9 +170,9 @@ export default function RiskEnforce() {
 
       {cfg.on && (
         <div className="panel col gap8" style={{ padding: 14 }}>
-          <b style={{ fontWeight: 600 }}>Today in ATAS</b>
+          <b style={{ fontWeight: 600 }}>Today in {plats}</b>
           {!fresh || !acc ? (
-            <div className="muted" style={{ fontSize: 13 }}>{fresh ? 'ATAS hasn’t seen this account yet — is it connected?' : 'Waiting for Journal Sync…'}</div>
+            <div className="muted" style={{ fontSize: 13 }}>{fresh ? `${plats} hasn’t seen this account yet — is it connected?` : 'Waiting for Journal Sync…'}</div>
           ) : (
             <>
               <div className="re-stats">
@@ -187,7 +189,7 @@ export default function RiskEnforce() {
                 : <div className="row gap6 pos" style={{ fontSize: 13 }}><Check size={14} /> Trading allowed{inRules?.windowed && inRules.windowChangeMin != null ? ` — window closes in ${inRules.windowChangeMin} min` : ''}</div>}
               {acc.native && (
                 <div className="muted" style={{ fontSize: 12.5 }}>
-                  ATAS Risk Management: {acc.native.ok ? `loss limit ${money0(acc.native.lossLimit)}${acc.native.maxTrades ? ` · max ${acc.native.maxTrades} trades` : ''}${acc.native.maxConsec ? ` · ${acc.native.maxConsec} losses in a row` : ''}${acc.native.state ? ` · ${acc.native.state}` : ''}` : <span className="neg">{acc.native.error}</span>}
+                  {plat === 'RoninFlowX' ? 'RoninFlowX risk rules' : 'ATAS Risk Management'}: {acc.native.ok ? `loss limit ${money0(acc.native.lossLimit)}${acc.native.maxTrades ? ` · max ${acc.native.maxTrades} trades` : ''}${acc.native.maxConsec ? ` · ${acc.native.maxConsec} losses in a row` : ''}${acc.native.state ? ` · ${acc.native.state}` : ''}` : <span className="neg">{acc.native.error}</span>}
                   {acc.native.responseMode && acc.native.responseMode !== 'ReduceOnly' && <span className="neg"> · its response mode is “{acc.native.responseMode}”, so ATAS’s own limits only warn (RoninFlow’s block still applies) — set it to Reduce only in ATAS’s Risk Management window</span>}
                 </div>
               )}
