@@ -3,6 +3,7 @@
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
 ## Unreleased
+- **Fixed:** charts for stock and ETF trades (QQQM, SPY, AAPL… e.g. from a Fidelity, Schwab or Robinhood import) failed with “No data found, symbol may be delisted” — Yahoo was asked for a futures contract (QQQM=F). Stocks and ETFs now load by their own ticker, crypto as BTC-USD and forex as EURUSD=X; tickers that only start like a futures root (ESPR, SILJ) are no longer mistaken for one, and TradeStation's “/ES” style works.
 
 - **RoninFlowX support:** your own platform is a live connector now. Journal Sync is built into the RoninFlowX desktop app and does everything it does in ATAS: every fill on every account (Rithmic, Interactive Brokers and the simulated ones) is paired into trades, with live balances, working orders (stops and targets in replays, trade plans), 1-minute candles and ticks from its live feed, and risk enforcement. The RoninFlow Suite runs on its charts too. Accounts keep their broker names, so they land on the same journal accounts as before.
 - **Risk enforcement with two platforms:** ATAS and RoninFlowX can both enforce at once. Settings → Risk enforcement shows which platform is reporting, and combines their accounts.

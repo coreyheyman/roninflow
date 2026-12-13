@@ -39,12 +39,26 @@ const INTERVALS = [['1m', 29], ['2m', 59], ['5m', 59], ['15m', 59], ['60m', 729]
 const ROOTS = ['MBT', 'MET', 'MES', 'MNQ', 'MYM', 'M2K', 'MCL', 'MGC', 'SIL', 'M6E', 'M6B', 'M6A', 'RTY', 'BTC', 'ETH', 'ES', 'NQ', 'YM', 'CL', 'GC', 'SI', 'HG', 'NG', 'QM', 'QG', 'ZB', 'ZN', 'ZF', 'ZT', 'UB', 'PL', 'PA', 'HE', 'LE', 'ZC', 'ZS', 'ZW', '6E', '6J', '6B', '6A', '6C', '6S', '6N', '6M'];
 export function rootOf(symbol) {
   const s = String(symbol || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return ROOTS.find((r) => s.startsWith(r)) || s.replace(/[FGHJKMNQUVXZ]\d{1,2}$/, '') || s;
+  // a futures root followed by a contract (ESZ6, MNQH27, "ES 12-26") — not a stock that starts the same way (ESPR, GCO, SILJ)
+  return ROOTS.find((r) => s.startsWith(r) && (s.length === r.length || /\d|^FUT/.test(s.slice(r.length)))) || s.replace(/[FGHJKMNQUVXZ]\d{1,2}$/, '') || s;
 }
 const PLATFORM = { ninjatrader: 'NinjaTrader', quantower: 'Quantower', sierrachart: 'Sierra Chart', metatrader: 'MetaTrader', ctrader: 'cTrader', atas: 'ATAS', tradovate: 'Tradovate', rithmic: 'Rithmic' };
 const MICRO = { MES: 'ES', MNQ: 'NQ', MYM: 'YM', M2K: 'RTY', MCL: 'CL', MGC: 'GC', SIL: 'SI', QM: 'CL', QG: 'NG', M6E: '6E', M6B: '6B', M6A: '6A' };
 const TWIN = { ...MICRO, ...Object.fromEntries(Object.entries(MICRO).filter(([k]) => k !== 'QM' && k !== 'QG').map(([m, f]) => [f, m])) };
-export const yahooSymbol = (symbol) => `${rootOf(symbol)}=F`;
+/**
+ * The symbol Yahoo Finance knows it by: a future's continuous contract (NQ=F), a stock or ETF as it trades (QQQM,
+ * BRK-B), crypto against the dollar (BTC-USD) or a currency pair (EURUSD=X).
+ */
+export function yahooSymbol(symbol) {
+  const raw = String(symbol || '').toUpperCase().trim();
+  if (isFutures(symbol) || (/^\//.test(raw) && isFutures(raw.slice(1)))) return `${rootOf(symbol)}=F`; // "/ES" is TradeStation's way of writing it
+  const s = raw.replace(/-PERP$/, '').replace(/-(SPOT|SWAP)$/, '').replace(/-USDT?-SWAP$/, '');
+  const fx = s.replace(/[_/]/, '').match(/^(EUR|GBP|AUD|NZD|USD|CAD|CHF|JPY)(EUR|GBP|AUD|NZD|USD|CAD|CHF|JPY)$/);
+  if (fx) return `${fx[1]}${fx[2]}=X`;
+  const crypto = s.match(/^([A-Z0-9]{2,10}?)[-/]?(USDT|USDC|USD)$/);
+  if (crypto) return `${crypto[1].replace(/^\d+/, '')}-USD`;
+  return s.replace(/\s+/g, '').replace(/[./]/g, '-'); // class shares: BRK.B → BRK-B
+}
 
 // ---------- time zones without a library ----------
 function tzOffsetMs(utcMs, tz) {
@@ -889,7 +903,7 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
         try {
           const candles = await yahoo(ysym, interval, from, Math.min(to, now));
           if (!candles.length && interval !== '60m') { lastErr = new Error('No candles for that day'); continue; }
-          const rec = { symbol: rootOf(symbol), ysym, date, tz, from, to, interval, source: 'Yahoo Finance (continuous contract)', fetchedAt: now, final: ageDays > 0.05, candles };
+          const rec = { symbol: rootOf(symbol), ysym, date, tz, from, to, interval, source: isFutures(symbol) ? 'Yahoo Finance (continuous contract)' : 'Yahoo Finance', fetchedAt: now, final: ageDays > 0.05, candles };
           if (candles.length) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(rec)); }
           return rec;
         } catch (e) { lastErr = e; }
