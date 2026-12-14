@@ -5,6 +5,7 @@ import { Modal, ModalHead, Switch, Seg, useToast, Private } from './ui';
 import { useJournalOs, OS_OPTIONS } from '../lib/journalOs';
 import { standardOffset } from '../lib/importers';
 import { fmtDate, fmtTime12, fmtMoney } from '../lib/stats';
+import { takesBalance } from '../lib/balance';
 
 const Ctx = createContext({ status: {}, open: () => {}, checkNow: () => {} });
 export const useAtasSync = () => useContext(Ctx);
@@ -25,6 +26,8 @@ const fmtOffset = (h) => `UTC${h >= 0 ? '+' : '−'}${String(Math.floor(Math.abs
  */
 export function AtasSyncProvider({ children }) {
   const { state, syncAtas, setSync, storage } = useStore();
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const toast = useToast();
   const sync = state.settings.sync || {};
   const [status, setStatus] = useState({ receiver: 'unknown' });
@@ -54,7 +57,7 @@ export function AtasSyncProvider({ children }) {
         if (addon === 'live' && Array.isArray(j.heartbeat?.balances) && j.heartbeat.balances.length) {
           // compare with what the journal has saved (not a local memo: the saved state may load after the first check)
           const saved = syncRef.current.balances || {};
-          const changed = j.heartbeat.balances.some((b) => b.account && b.balance != null && (Number(saved[b.account]?.balance) !== Number(b.balance) || Number(saved[b.account]?.openPnl || 0) !== Number(b.openPnl || 0)));
+          const changed = j.heartbeat.balances.some((b) => b.account && takesBalance(stateRef.current, b.account, b.balance) && (Number(saved[b.account]?.balance) !== Number(b.balance) || Number(saved[b.account]?.openPnl || 0) !== Number(b.openPnl || 0)));
           const stale = j.heartbeat.balances.some((b) => b.account && Date.now() - new Date(saved[b.account]?.at || 0).getTime() > 5 * 60000);
           if (changed || stale) freshBalances = j.heartbeat; // saved together with the cursor below (one update, so neither overwrites the other)
         }
@@ -70,7 +73,7 @@ export function AtasSyncProvider({ children }) {
         if (!freshBalances) return { cursor: cursor.current };
         const balances = { ...(sy.balances || {}) };
         for (const b of freshBalances.balances) {
-          if (!b.account || b.balance == null) continue;
+          if (!b.account || !takesBalance(stateRef.current, b.account, b.balance)) continue; // $0 from a breached / closed account
           // highest equity seen live (balance + open P&L) — used by intraday trailing drawdown
           const eq = Number(b.balance) + (Number(b.openPnl) || 0);
           const peakEquity = Math.max(Number(balances[b.account]?.peakEquity) || 0, eq, Number(b.balance));

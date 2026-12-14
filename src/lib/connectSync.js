@@ -2,6 +2,7 @@
 // Each journal trade remembers its connector record in `connId`; your tags, notes, ratings, reviews and
 // screenshots are never touched when the broker data updates.
 import { uid, pad, wallClock } from './stats';
+import { takesBalance } from './balance.js';
 import { guessInitial } from './importers';
 import { platformName } from './connectors';
 
@@ -59,7 +60,7 @@ export function applyConnectBatch(state, records, cursor, balances) {
   if (balances?.length) {
     const b = { ...(syncSettings?.balances || {}) };
     for (const x of balances) {
-      if (!x.account || x.balance == null || !Number.isFinite(Number(x.balance))) continue;
+      if (!x.account || !takesBalance(state, x.account, x.balance)) continue; // $0 from a breached / closed account
       const eq = Number(x.balance) + (Number(x.openPnl) || 0);
       b[x.account] = { ...x, peakEquity: Math.max(Number(b[x.account]?.peakEquity) || 0, eq, Number(x.balance)) };
     }

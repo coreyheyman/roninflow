@@ -2,12 +2,24 @@
 // The difference from the sum of the journal's trades is the "balance adjustment" (fills ATAS's trade history
 // is missing, fees charged to the account, …). Turn off with settings.balancePnl = false.
 
+/** A balance reading worth keeping: a number above zero. A breached, closed or disconnected account often
+ *  reports $0 (NinjaTrader, prop firms), which would read as losing the whole starting balance. */
+export const usableBalance = (x) => x != null && x !== '' && Number.isFinite(Number(x)) && Number(x) > 0;
+
+/** Whether a new balance reading for this account should be saved: not a $0 one, and not for an account marked
+ *  Breached (once it's over, the platform's balance for it no longer says anything about the trading). */
+export function takesBalance(state, accountId, balance) {
+  if (!usableBalance(balance)) return false;
+  const acct = state.accounts.find((a) => a.id === accountId);
+  return acct?.status !== 'Breached';
+}
+
 /** { live, at, tradeNet, pnl, gap } for one account, or null when there's no live balance (or it's turned off). */
 export function accountBalanceInfo(state, accountId) {
   if (state.settings.balancePnl === false) return null;
   const acct = state.accounts.find((a) => a.id === accountId);
   const b = state.settings.sync?.balances?.[accountId];
-  if (!acct || !b || b.balance == null || !Number.isFinite(Number(b.balance))) return null;
+  if (!acct || !b || !usableBalance(b.balance)) return null;
   const tradeNet = state.trades.filter((t) => t.accountId === accountId).reduce((s, t) => s + t.pnl, 0);
   const pnl = Number(b.balance) - Number(acct.initial || 0);
   const gap = Math.round((pnl - tradeNet) * 100) / 100;

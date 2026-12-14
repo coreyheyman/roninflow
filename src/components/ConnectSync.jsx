@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useStore } from '../store/store';
+import { takesBalance } from '../lib/balance';
 import { useToast } from './ui';
 import { platformName } from '../lib/connectors';
 
@@ -38,7 +39,7 @@ export function ConnectSyncProvider({ children }) {
         if (j.reset) cursorRef.current = 0;
         // balances: save when they changed, or every 5 minutes so "last updated" stays fresh
         const saved = stateRef.current.settings.sync?.balances || {};
-        const bal = (j.balances || []).filter((b) => b.account && b.balance != null && (Number(saved[b.account]?.balance) !== Number(b.balance)
+        const bal = (j.balances || []).filter((b) => b.account && takesBalance(stateRef.current, b.account, b.balance) && (Number(saved[b.account]?.balance) !== Number(b.balance)
           || Number(saved[b.account]?.openPnl || 0) !== Number(b.openPnl || 0) || Date.now() - new Date(saved[b.account]?.at || 0).getTime() > 5 * 60000));
         if (j.trades?.length || j.seq !== cursorRef.current || bal.length) {
           const res = syncConnect(j.trades || [], j.seq, bal);
