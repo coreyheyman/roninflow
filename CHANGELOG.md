@@ -2,8 +2,10 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
-## Unreleased
+## 2.3.7
 - **Fixed:** a breached or closed account no longer wipes out your Total P&L. NinjaTrader (and some prop firms) report a $0 balance once an account is breached, which the journal read as losing the whole starting balance (−$50,000 on a 50K account). A $0 balance is now ignored, so the account keeps its last real balance, and an account marked Breached stops taking balance updates. Journals that already saved the $0 are corrected automatically.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall in ATAS or NinjaTrader.
 
 ## 2.3.6
 - **Entry & exit date and time:** the trade panel shows when you entered and exited (date and time), and the trade table has Entry Date & Time and Exit Date & Time columns (turn them on from the columns menu). Exit Time also shows the date when a trade closed on a different day.
