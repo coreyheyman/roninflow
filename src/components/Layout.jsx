@@ -35,6 +35,7 @@ import { useShotInbox } from '../lib/shotInbox';
 import { usePlanCollector } from '../lib/planCollector';
 import { useRiskEnforceSync } from '../lib/riskEnforce';
 import { IS_VIEWER } from '../lib/shareMode';
+import { IS_RFX, RFX_SURFACE, RFX_JOURNAL_NAV_IDS } from '../lib/rfxHost';
 
 /** On the home-server copy: whether the PC is reachable. Returns null everywhere else (the PC answers 404). */
 function useReplicaStatus() {
@@ -191,7 +192,7 @@ export default function Layout({ route, crumbs, children }) {
         </button>
         <div className="menu-label">Menu</div>
         <nav className="nav">
-          {NAV.filter((n) => n.id !== 'risk' || s.riskEnabled !== false).map((n) => (
+          {NAV.filter((n) => (n.id !== 'risk' || s.riskEnabled !== false) && (!IS_RFX || RFX_JOURNAL_NAV_IDS.has(n.id))).map((n) => (
             <div key={n.id}>
               <a href={`#/${n.path || n.id}`} className={`nav-item ${section === n.id ? 'active' : ''}`} title={n.label}>
                 <n.icon size={20} strokeWidth={1.7} />
@@ -276,27 +277,108 @@ export default function Layout({ route, crumbs, children }) {
 
       <main className="main">
         <header className="topbar" data-drag>
-          <button className="icon-btn" onClick={() => setSetting('sidebarCollapsed', (v) => !v)} title="Toggle Sidebar">
-            <PanelLeft size={18} />
-          </button>
-          <div className="sep-v" style={{ margin: '18px 4px' }} />
-          <div className="crumbs">
-            {crumbs.map((c, i) => (
-              <span key={i} className="row gap8">
-                {i > 0 && <ChevronRight size={14} className="muted" />}
-                {c.href ? <a href={c.href} className="dim">{c.label}</a> : <span className={i < crumbs.length - 1 ? 'dim' : ''}>{c.label}</span>}
-              </span>
-            ))}
-          </div>
-          <div className="grow" />
+          {!(IS_RFX && RFX_SURFACE === 'journal') && (
+            <>
+              <button className="icon-btn" onClick={() => setSetting('sidebarCollapsed', (v) => !v)} title="Toggle Sidebar">
+                <PanelLeft size={18} />
+              </button>
+              <div className="sep-v" style={{ margin: '18px 4px' }} />
+              <div className="crumbs">
+                {crumbs.map((c, i) => (
+                  <span key={i} className="row gap8">
+                    {i > 0 && <ChevronRight size={14} className="muted" />}
+                    {c.href ? <a href={c.href} className="dim">{c.label}</a> : <span className={i < crumbs.length - 1 ? 'dim' : ''}>{c.label}</span>}
+                  </span>
+                ))}
+              </div>
+              <div className="grow" />
+            </>
+          )}
           <MacroPill />
           <SyncPill />
+          {IS_RFX && RFX_SURFACE === 'journal' && <div className="grow" />}
           <ShareButton route={route} />
+          {IS_RFX && (
+            <button className="icon-btn" style={{ position: 'relative' }} onClick={() => setNotifOpen(true)} title="Notifications">
+              <Bell size={16} />
+              {unread > 0 && <i className="badge-dot" style={{ position: 'absolute', top: 5, right: 5 }} />}
+            </button>
+          )}
           <button className={`icon-btn ${s.privacy ? 'active' : ''}`} onClick={() => setSetting('privacy', (v) => !v)} title={s.privacy ? 'Show values' : 'Hide values'}>
             {s.privacy ? <EyeOff size={17} /> : <Eye size={17} />}
           </button>
+          {IS_RFX && (
+            <Popover
+              align="right"
+              width={230}
+              trigger={({ toggle }) => (
+                <button type="button" className="rfx-top-avatar" onClick={toggle} title="Journal settings & menu">
+                  {initials || 'RF'}
+                </button>
+              )}
+            >
+              {(close) => (
+                <div>
+                  <div style={{ padding: '8px 10px' }}>
+                    <div style={{ fontWeight: 500 }}>{state.user.name || state.user.handle}</div>
+                  </div>
+                  <div className="pop-sep" />
+                  <button className="pop-item" onClick={() => { close(); setSettingsTab('general'); }}><Settings size={15} /> Settings</button>
+                  <button className="pop-item" onClick={() => { close(); studio.openPicker(); }}><Palette size={15} /> Appearance</button>
+                  <div className="pop-item" role="switch" aria-checked={s.theme === 'dark'} onClick={() => flipTheme(s.theme !== 'dark')} style={{ cursor: 'pointer' }}>
+                    <SunMoon size={15} /> <span className="grow">Dark theme</span>
+                    <span onClick={(e) => e.stopPropagation()}><Switch on={s.theme === 'dark'} onChange={flipTheme} /></span>
+                  </div>
+                  <div className="pop-item" role="switch" aria-checked={!!s.maskAccounts} onClick={() => setSetting('maskAccounts', !s.maskAccounts)} style={{ cursor: 'pointer' }}>
+                    <EyeOff size={15} /> <span className="grow">Mask account numbers</span>
+                    <span onClick={(e) => e.stopPropagation()}><Switch on={!!s.maskAccounts} onChange={(v) => setSetting('maskAccounts', v)} /></span>
+                  </div>
+                  <button className="pop-item" onClick={() => { close(); setRegionOpen(true); }}><Languages size={15} /> <span className="grow">Language</span> <span className="muted no-i18n" style={{ fontSize: 12 }}>{LANGS.find((l) => l.code === (s.language || 'en'))?.label}</span></button>
+                  <button className="pop-item" onClick={() => { close(); setCurOpen(true); }}><Coins size={15} /> <span className="grow">Currency</span> <span className="muted" style={{ fontSize: 12 }}>{s.currency?.code || 'USD'}</span></button>
+                  {!IS_DEMO && <button className="pop-item" onClick={() => { close(); setNetOpen(true); }}><Smartphone size={15} /> Phone &amp; network access</button>}
+                  <button className="pop-item" onClick={() => { close(); navigate('coach/settings'); }}><Settings size={15} /> Coach settings</button>
+                  <button className="pop-item" onClick={() => { exportData(); close(); }}><Download size={15} /> Export backup (.json)</button>
+                  <button className="pop-item" onClick={() => { fileRef.current?.click(); close(); }}><Upload size={15} /> Restore backup</button>
+                  <button className="pop-item" onClick={() => { close(); setBugOpen(true); }}><Bug size={15} /> Report a bug</button>
+                  <div className="pop-sep" />
+                  <button className="pop-item danger" onClick={() => { setConfirmReset(true); close(); }}><RefreshCw size={15} /> Erase journal &amp; start over</button>
+                </div>
+              )}
+            </Popover>
+          )}
           <WindowControls />
         </header>
+        {IS_RFX && RFX_SURFACE === 'journal' && (
+          <div className="rfx-jnav-bar">
+            <nav className="rfx-jnav" aria-label="Trading Journal sections">
+              {NAV.filter((n) => (n.id !== 'risk' || s.riskEnabled !== false) && RFX_JOURNAL_NAV_IDS.has(n.id)).map((n) => (
+                <a key={n.id} href={`#/${n.path || n.id}`} className={`rfx-jnav-tab ${section === n.id ? 'active' : ''}`} title={n.label}>
+                  <n.icon size={14} strokeWidth={1.8} />
+                  <span>{n.label}</span>
+                  {n.id === 'journal' && inbox > 0 && <span className="count-badge">{inbox}</span>}
+                  {n.id === 'review' && due.length > 0 && <span className="count-badge warn">{due.length}</span>}
+                </a>
+              ))}
+            </nav>
+          </div>
+        )}
+        {IS_RFX && RFX_SURFACE === 'journal' && section === 'journal' && (
+          <div className="rfx-jsubnav">
+            <a href="#/journal/database" className={route[1] !== 'inbox' ? 'active' : ''}>Database</a>
+            <a href="#/journal/inbox" className={route[1] === 'inbox' ? 'active' : ''}>
+              Inbox {inbox > 0 && <span className="count-badge">{inbox}</span>}
+            </a>
+          </div>
+        )}
+        {IS_RFX && RFX_SURFACE === 'journal' && section === 'review' && (
+          <div className="rfx-jsubnav">
+            {REVIEW_TYPES.map((t) => (
+              <a key={t.id} href={`#/review/${t.id}`} className={(route[1] || 'weekly') === t.id ? 'active' : ''}>
+                {t.label} {due.some((d) => d.type === t.id) && <span className="count-badge warn">Due</span>}
+              </a>
+            ))}
+          </div>
+        )}
         {IS_DEMO && (
           <div className="storage-banner demo-b">
             <span><b>Live demo</b> · made-up trades, and anything you change stays in this browser.</span>

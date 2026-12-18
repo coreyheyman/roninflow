@@ -212,6 +212,20 @@ export function createDataHandler(dataDir, { onChange } = {}) {
     savedAt = raw.savedAt || null;
   } catch { /* none yet */ }
   const persist = () => writeAtomic(stateFile, `{"version":${version},"savedAt":${JSON.stringify(savedAt)},"state":${cached}}`);
+  // Publish a new version only after the atomic file replacement succeeds.
+  const commit = (state, expected, minimum = 0) => {
+    if (expected !== version) return false;
+    backup();
+    const json = JSON.stringify(state);
+    const next = Math.max(version, Number.isSafeInteger(minimum) ? minimum : 0) + 1;
+    const at = new Date().toISOString();
+    writeAtomic(stateFile, JSON.stringify({version:next, savedAt:at, state}));
+    cached = json;
+    savedAt = at;
+    version = next;
+    onChange?.('state', {version});
+    return true;
+  };
   const saveImage = (mime, buf) => {
     if (!EXT[mime] || !buf?.length) return null;
     const id = `img_s${crypto.createHash('sha1').update(buf).digest('hex').slice(0, 24)}`;
@@ -275,14 +289,8 @@ export function createDataHandler(dataDir, { onChange } = {}) {
         // Only the PC itself may create the journal file (stops a phone uploading empty sample data).
         if (cached === null && !ctx.loopback && !ctx.authed) return send(res, 403, { error: 'Open the journal on your PC first so your data can be moved to the server.' });
         if (cached !== null && Number(body.baseVersion) !== version) return send(res, 409, { error: 'conflict', version });
-        backup();
-        // minVersion: the home-server copy merging offline edits asks for a version above any it handed out
-        version = Math.max(version, Number(body.minVersion) || 0) + 1;
-        const rewritten = externalizeShots(body.state, saveImage); // new screenshots → files
-        cached = JSON.stringify(body.state);
-        savedAt = new Date().toISOString();
-        persist();
-        onChange?.('state', { version });
+        const rewritten = externalizeShots(body.state, saveImage);
+        commit(body.state, version, Number(body.minVersion));
         return send(res, 200, { version, ...(rewritten ? { rewritten: true } : {}) }); // rewritten: the app reloads to get the links
       }
 
@@ -333,6 +341,7 @@ export function createDataHandler(dataDir, { onChange } = {}) {
     }
   };
   /** Home-server copy: current snapshot, and replacing it with the PC's. */
+  handler.commit = commit;
   handler.current = () => ({ version, savedAt, json: cached });
   handler.load = ({ version: v, savedAt: at, json }) => { version = v; savedAt = at || null; cached = (() => { try { return slim(json) || json; } catch { return json; } })(); persist(); };
   handler.imageFile = imgFile;

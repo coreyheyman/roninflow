@@ -1,4 +1,5 @@
 import { StoreProvider, useRoute, useStore } from './store/store';
+import AccountRiskEditor from './components/AccountRiskEditor';
 import Setup from './components/Setup';
 import { ToastProvider } from './components/ui';
 import { AtasSyncProvider } from './components/AtasSync';
@@ -35,6 +36,7 @@ import Watchlist from './views/Watchlist';
 import EmbedTrade from './views/EmbedTrade';
 import ContractRolls from './views/ContractRolls';
 import { useEffect } from 'react';
+import { IS_RFX, IS_RFX_STANDALONE_WINDOW, RFX_SURFACE, defaultHashForSurface } from './lib/rfxHost';
 
 /** The Macro section: the category bar, then the page — opening Macro without a page goes back to the last one. */
 function MacroArea({ sub }) {
@@ -58,7 +60,13 @@ function MacroArea({ sub }) {
 function Router() {
   const route = useRoute();
   const { state, storage } = useStore();
-  const [section, sub] = route;
+  useEffect(() => {
+    if (IS_RFX_STANDALONE_WINDOW && route[0] !== RFX_SURFACE) {
+      window.history.replaceState(null, '', defaultHashForSurface(RFX_SURFACE));
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    }
+  }, [route]);
+  const [section, sub] = IS_RFX_STANDALONE_WINDOW && route[0] !== RFX_SURFACE ? [RFX_SURFACE, undefined] : route;
   let crumbs = [{ label: 'Dashboard' }];
   let view = <Dashboard />;
   switch (section) {
@@ -116,6 +124,7 @@ function Router() {
       break;
   }
   // one trade's review on its own, for the RoninFlow Suite's window over an ATAS chart
+  if (section === 'embed' && sub === 'account-risk' && IS_RFX && !IS_VIEWER) return <AccountRiskEditor />;
   if (section === 'embed' && sub === 'trade' && !IS_VIEWER) return <EmbedTrade />;
   // a shared, view-only journal has its own frame (no editing, settings or connections)
   if (IS_VIEWER) return <ViewerLayout route={route}>{view}</ViewerLayout>;

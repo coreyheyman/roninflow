@@ -11,6 +11,7 @@ import { applyConnectBatch } from '../lib/connectSync';
 import { IS_DEMO } from '../lib/demoMode';
 import { IS_VIEWER, SNAPSHOT, VIEW_PREFS, shareStateUrl, notifyViewOnly } from '../lib/shareMode';
 import { freshShowcase, freshenDemo, stampDemo } from '../data/showcase';
+import { IS_RFX, RFX_SURFACE, rfxBroadcastSave, rfxNotifyRiskUpdated, rfxOnSync, rfxOpenWindow, surfaceForSection } from '../lib/rfxHost';
 
 const KEY = IS_DEMO ? 'roninflow-demo-v1' : 'trade-journal-state-v1';
 const OLD_KEY = 'iq-journal-state-v1'; // earlier versions
@@ -115,7 +116,9 @@ export function StoreProvider({ children }) {
     const r = await fetch('/api/data/state', { cache: 'no-store' });
     if (r.status === 401) { window.location.reload(); return; }
     const j = await jsonOf(r);
-    if (j?.state) applyRemote(j.state, j.version);
+    // A save or local edit may have started while the snapshot was downloading.
+    const current = srv.current;
+    if (j?.state && j.version >= current.version && !current.dirty && !current.inflight) applyRemote(j.state, j.version);
   }, [applyRemote]);
 
   useEffect(() => {
@@ -200,7 +203,7 @@ export function StoreProvider({ children }) {
         const r = await fetch('/api/data/state', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: `{"state":${json},"baseVersion":${s0.version}}` });
         const j = await jsonOf(r);
         if (r.ok) {
-          s0.version = j.version; s0.lastJson = json; s0.base = snap; setStorage((x) => ({ ...x, savedAt: new Date().toISOString(), error: null }));
+          s0.version = j.version; s0.lastJson = json; s0.base = snap; rfxBroadcastSave(j.version); rfxNotifyRiskUpdated(); setStorage((x) => ({ ...x, savedAt: new Date().toISOString(), error: null }));
           if (j.rewritten) pull(); // the server moved new screenshots into files: take the copy with the links
         }
         else if (r.status === 409) {
@@ -239,10 +242,11 @@ export function StoreProvider({ children }) {
     for (let round = 0; round < 3; round++) {
       await new Promise((r) => setTimeout(r, 40)); // let the last change render into stateRef
       for (let i = 0; i < 60 && s0.inflight; i++) await new Promise((r) => setTimeout(r, 100));
-      if (JSON.stringify(stateRef.current) === s0.lastJson) return;
+      if (JSON.stringify(stateRef.current) === s0.lastJson) return true;
       clearTimeout(s0.timer);
       await saveRef.current?.();
     }
+    return JSON.stringify(stateRef.current) === s0.lastJson;
   }, []);
   useEffect(() => { window.__rfSaveNow = saveNow; return () => { if (window.__rfSaveNow === saveNow) delete window.__rfSaveNow; }; }, [saveNow]);
 
@@ -283,10 +287,11 @@ export function StoreProvider({ children }) {
       } catch { /* offline for a moment */ }
     };
     const id = setInterval(check, 1500); // quick enough that a review saved from the chart window shows up here almost at once
+    const offSync = rfxOnSync(() => { check(); });
     const onVis = () => !document.hidden && check();
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('focus', onVis);
-    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('focus', onVis); };
+    return () => { clearInterval(id); offSync(); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('focus', onVis); };
   }, [pull]);
 
   useEffect(() => {
@@ -449,5 +454,12 @@ export function useRoute() {
   return route.split('/');
 }
 export const navigate = (path) => {
-  window.location.hash = '#/' + path.replace(/^#?\/?/, '');
+  const clean = String(path || '').replace(/^#?\/?/, '');
+  if (IS_RFX) {
+    const sec = clean.split('/')[0];
+    if (sec === 'connections') { rfxOpenWindow('connections', clean); return; }
+    const target = surfaceForSection(sec);
+    if (sec && target !== RFX_SURFACE) { rfxOpenWindow(target, clean); return; }
+  }
+  window.location.hash = '#/' + clean;
 };

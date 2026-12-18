@@ -1,8 +1,8 @@
 // Where an automatically imported screenshot belongs, from the time it was taken: the trade that was open then (a
 // minute's grace before the entry), else the trade that closed most recently within `after` minutes, else that day's
 // diary. Trade times are wall-clock times in your home time zone, so the picture's time is turned into one too.
-import { wallClock, toDate } from './stats';
-import { IS_VIEWER, shareImageUrl } from './shareMode';
+import { wallClock, toDate } from './stats.js';
+import { IS_VIEWER, shareImageUrl } from './shareMode.js';
 
 const ROOT = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^(M?[A-Z]{1,3}?)[FGHJKMNQUVXZ]\d{1,4}$/, '$1');
 /** Does the instrument read off the picture ("MNQ 1m", "NQZ2026 · 5m") fit this trade's symbol? */

@@ -18,6 +18,7 @@ import { MoodPerfWidget, MoodTimelineWidget } from '../components/MoodCharts';
 import DashGrid from '../components/DashGrid';
 import { addItem, removeItem } from '../lib/grid';
 import { CATEGORIES, WIDGETS, dashboardList, freeName, layoutFor, optionOf, presetLayout, searchWidgets } from '../lib/widgets';
+import { IS_RFX, RFX_DASH_KEY } from '../lib/rfxHost';
 import {
   summarize, equityCurve, inRange, mostTraded, fmtShortDate, fmtDate, fmtTime12, fmtTime24, fmtHold, pfText, groupByDay, sortByEntry, pctChange,
   WEEKDAYS, toDate, fmtMoney, keyOf, HOLD_CAP_SECONDS, money0, perfRatio, maxDrawdown, romad, ratioText, holdSeconds, datePresets, todayKey,
@@ -66,7 +67,8 @@ export default function Dashboard() {
   const layout = useMemo(() => layoutFor(state.settings, name), [state.settings, name]);
   const save = (next, undoable = true) => {
     if (undoable) { history.current = [...history.current.slice(-30), layout]; bump((n) => n + 1); }
-    setSetting('dashLayouts', { ...(state.settings.dashLayouts || {}), [name]: next });
+    const saveKey = IS_RFX && name === 'My Dashboard' ? RFX_DASH_KEY : name;
+    setSetting('dashLayouts', { ...(state.settings.dashLayouts || {}), [saveKey]: next });
   };
   const undo = () => {
     const prev = history.current.pop();

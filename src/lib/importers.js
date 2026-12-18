@@ -1,9 +1,9 @@
 // Trade-file importers: ATAS (Executions + Journal), Tradovate performance, generic CSV/XLSX.
-import { parseCsv, pad, wallClock } from './stats';
-import { readXlsx } from './xlsx';
+import { parseCsv, pad, wallClock } from './stats.js';
+import { readXlsx } from './xlsx.js';
 
 // contract specs, symbol roots and fill pairing live in pairing.js (also used by the server's connector inbox)
-import { POINT_VALUES, rootSymbol, fillsToTrades } from './pairing';
+import { POINT_VALUES, rootSymbol, fillsToTrades } from './pairing.js';
 export { POINT_VALUES, rootSymbol, fillsToTrades };
 
 // ---------- parsing helpers ----------

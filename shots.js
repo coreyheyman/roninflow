@@ -15,6 +15,7 @@
 // imported once its size stops changing, so a picture still being written isn't copied half-way. Subfolders are
 // included two levels down (ShareX saves into a folder per month).
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -54,7 +55,7 @@ export function listImages(dir, depth = 2) {
       if (e.name.startsWith('.') || e.name.startsWith('~')) continue;
       const p = path.join(d, e.name);
       if (e.isDirectory()) { if (left > 0) walk(p, left - 1); continue; }
-      if (!EXTS[path.extname(e.name).toLowerCase()]) continue;
+      if (!e.isFile() || !EXTS[path.extname(e.name).toLowerCase()]) continue;
       try {
         const st = fs.statSync(p);
         // the earlier of created / modified: a copied file keeps its modified time, a fresh capture has both ≈ now
@@ -87,10 +88,20 @@ export function createShotsHandler(dataDir, { log = () => {}, now = () => Date.n
 
   function importFile(f) {
     const ext = EXTS[path.extname(f.name).toLowerCase()];
-    const id = `img_${now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    fs.mkdirSync(imgDir, { recursive: true });
-    fs.copyFileSync(f.path, path.join(imgDir, id + ext));
-    inbox.push({ id, name: f.name, takenAt: f.takenAt, size: f.size });
+    const bytes = fs.readFileSync(f.path);
+    if (!bytes.length || bytes.length !== f.size) throw Error('Image is still changing');
+    const id = 'img_s' + crypto.createHash('sha1').update(bytes).digest('hex').slice(0,24);
+    const target = path.join(imgDir,id+ext);
+    fs.mkdirSync(imgDir, {recursive:true});
+    if (!fs.existsSync(target)) {
+      fs.writeFileSync(target + '.tmp',bytes);
+      fs.renameSync(target + '.tmp',target);
+    }
+    if (!inbox.some(x=>x.id===id)) {
+      const item = {id,name:f.name,takenAt:f.takenAt,size:f.size};
+      writeJson(inboxFile,[...inbox,item]);
+      inbox.push(item);
+    }
     cfg.imported = (cfg.imported || 0) + 1;
     cfg.lastAt = now();
     log(`[shots] imported ${f.name}`);
@@ -108,7 +119,7 @@ export function createShotsHandler(dataDir, { log = () => {}, now = () => Date.n
       if (f.takenAt < since || f.size === 0 || f.size > MAX) continue; // older ones only come in with “pick up ones already there”
       if (stable && sizes.get(f.path) !== f.size) { sizes.set(f.path, f.size); continue; } // still being written? next time
       sizes.delete(f.path);
-      try { importFile(f); n++; } catch (e) { log(`[shots] couldn't import ${f.name}: ${e.message}`); }
+      try { importFile(f); n++; } catch (e) { error=e.message; log(`[shots] couldn't import ${f.name}: ${e.message}`); continue; }
       seen[f.path] = key; changed = true;
     }
     if (n) { saveInbox(); saveCfg(); }
@@ -155,6 +166,7 @@ export function createShotsHandler(dataDir, { log = () => {}, now = () => Date.n
         return send(res, 200, { ...status(), added: n });
       }
       if (route === '/inbox' && req.method === 'GET') {
+        if (handler.managed) return send(res,200,{items:[],more:0,managed:true});
         const client = String(url.searchParams.get('client') || '').slice(0, 40);
         const t = now();
         // limit: a batch at a time (the oldest first), so a big pile of pictures is filed — and claimed — in steps
@@ -185,5 +197,23 @@ export function createShotsHandler(dataDir, { log = () => {}, now = () => Date.n
   handler.start = () => { if (cfg.on) start(); };
   handler.stop = stop;
   handler.scan = scan;
+  handler.batch = () => {
+    const folder = path.join(dir, 'captures');
+    if (fs.existsSync(folder)) {
+      for (const f of listImages(folder,0).slice(0,10)) {
+        if (f.size > MAX) { error='Capture exceeds the journal image limit'; continue; }
+        importFile(f);
+        // Only consume our private queue after both image and inbox are durable.
+        fs.unlinkSync(f.path);
+        saveCfg();
+      }
+    }
+    return {items:inbox.slice(), after:cfg.after, daysOnly:!!cfg.daysOnly};
+  };
+  handler.filed = ids => {
+    const remaining = inbox.filter(x=>!ids.has(x.id));
+    writeJson(inboxFile,remaining);
+    inbox=remaining;
+  };
   return handler;
 }

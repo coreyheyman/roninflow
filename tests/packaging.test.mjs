@@ -6,8 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
+// loaded only when the journal runs inside RoninFlowX (RFX_EMBEDDED_JOURNAL=1), never by Docker or the release builds
+const EMBEDDED_ONLY = new Set(['nativeJournal.js', 'standaloneSync.js']);
 function serverFiles(entry, seen = new Set()) {
-  if (seen.has(entry)) return seen;
+  if (seen.has(entry) || EMBEDDED_ONLY.has(entry)) return seen;
   seen.add(entry);
   const src = fs.readFileSync(path.join(root, entry), 'utf8');
   for (const m of src.matchAll(/(?:from\s+|import\()\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {

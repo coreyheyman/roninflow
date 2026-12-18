@@ -222,7 +222,10 @@ export function contractMonth(root, name) {
 }
 /** `contract` (as your platform names it, last traded on `seen`) moved to the contract that was front month on `date`.
  *  Returns null when that can't be worked out and `date` is more than ~25 days from `seen`. */
-export function contractFor(contract, root, date, seen = date) {
+export function contractFor(contract, root, date, seen) {
+  // the day you traded it: that contract, even in the days after a roll when you were still trading the old one
+  if (seen !== undefined && date === seen && contract) return contract;
+  if (seen === undefined) seen = date;
   const near = Math.abs(Date.parse(date) - Date.parse(seen)) <= 25 * 86400e3 ? contract : null;
   const f = frontMonth(root, date);
   if (!f) return near;

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Check, Copy, TriangleExclamationPoint as TriangleAlert, Zap } from 'lucide-react';
-import { useStore } from '../store/store';
+import { useStore, navigate } from '../store/store';
+import { useConnect } from './ConnectSync';
 import { Modal, ModalHead, Switch, Seg, useToast, Private } from './ui';
 import { useJournalOs, OS_OPTIONS } from '../lib/journalOs';
 import { standardOffset } from '../lib/importers';
@@ -113,8 +114,23 @@ export function AtasSyncProvider({ children }) {
 export function SyncPill() {
   const { state } = useStore();
   const { status, open } = useAtasSync();
+  const connect = useConnect();
+  const refreshConnect = connect.refresh;
+  useEffect(() => { refreshConnect(); const t = setInterval(refreshConnect, 20000); return () => clearInterval(t); }, [refreshConnect]);
   const on = state.settings.sync?.enabled;
   const live = on && status.receiver === 'online' && status.addon === 'live';
+  // Inside RoninFlowX (or once it has sent anything), the pill shows that connection, unless ATAS is the one live.
+  const rfx = connect.status?.sources?.roninflowx;
+  const rfxAt = rfx?.heartbeat?.at || rfx?.lastSeen;
+  const rfxLive = !!rfxAt && Date.now() - new Date(rfxAt).getTime() < 90000;
+  if ((rfx || window.rfxDesktop) && !(live && !rfxLive)) {
+    return (
+      <button className="btn sm ghost sync-pill" onClick={() => navigate('connections')} title={`RoninFlowX Journal Sync · ${rfxLive ? 'live' : 'not heard from'}`} style={{ gap: 8, color: 'var(--fg-2)' }}>
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: rfxLive ? 'var(--primary)' : 'var(--warn)', flexShrink: 0, boxShadow: rfxLive ? '0 0 0 3px color-mix(in srgb, var(--pos-strong) 20%, transparent)' : undefined }} />
+        <span className="sync-lbl">{rfxLive ? 'RoninFlowX live' : 'Waiting for RoninFlowX'}</span>
+      </button>
+    );
+  }
   const color = !on ? 'var(--muted-2)' : live ? 'var(--primary)' : status.receiver === 'online' ? 'var(--warn)' : 'var(--muted-2)';
   const label = status.remote ? 'Synced via PC' : !on ? 'Sync off' : live ? 'ATAS live' : status.receiver === 'online' ? 'Waiting for ATAS' : 'ATAS offline';
   // only for journals that use ATAS (it has sent something, or it was picked in setup)

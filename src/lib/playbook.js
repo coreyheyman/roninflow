@@ -1,5 +1,5 @@
 // Trading playbook: routines, market conditions, edge blockers and the risk-tier engine.
-import { groupByDay, summarize, equityCurve, todayKey, toDate, keyOf, money0, dayKey } from './stats';
+import { groupByDay, summarize, equityCurve, todayKey, toDate, keyOf, money0, dayKey } from './stats.js';
 
 // Generic starting playbook for new journals — everything is editable (Diary → Playbook) and any part can be removed.
 export const DEFAULT_PLAYBOOK = {

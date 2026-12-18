@@ -116,12 +116,7 @@ export function createRiskHandler(dataDir, { log = () => {}, now = () => Date.no
       if (route === '/rules' && req.method === 'GET') return send(res, 200, forAddon());
       if (route === '/rules' && req.method === 'POST') {
         const b = await body(req);
-        const accounts = Array.isArray(b.accounts) ? b.accounts.filter((a) => a && typeof a.account === 'string').slice(0, 200) : [];
-        const tiers = b.tiers && typeof b.tiers === 'object' ? b.tiers : {};
-        const next = { tz: typeof b.tz === 'string' ? b.tz : '', accounts, tiers, at: now() };
-        const changed = JSON.stringify([next.tz, next.accounts, next.tiers]) !== JSON.stringify([rules.tz, rules.accounts, rules.tiers]);
-        rules = next;
-        if (changed) { writeJson(file, rules); log(`[risk] rules for ${accounts.filter((a) => a.on).length} account(s)`); }
+        publish(b);
         return send(res, 200, { ok: true });
       }
       if (route === '/status' && req.method === 'POST') {
@@ -176,5 +171,14 @@ export function createRiskHandler(dataDir, { log = () => {}, now = () => Date.no
   }
   /** For the HUD: the rules as the add-on sees them, every account's tier, and the add-on's last report. */
   handler.snapshot = () => ({ rules: forAddon(), tiers: rules.tiers || {}, status: (status = combined()) });
+  function publish(b) {
+    const accounts = Array.isArray(b.accounts) ? b.accounts.filter((a) => a && typeof a.account === 'string').slice(0, 200) : [];
+    const tiers = b.tiers && typeof b.tiers === 'object' ? b.tiers : {};
+    const next = { tz: typeof b.tz === 'string' ? b.tz : '', accounts, tiers, at: now() };
+    const changed = JSON.stringify([next.tz, next.accounts, next.tiers]) !== JSON.stringify([rules.tz, rules.accounts, rules.tiers]);
+    rules = next;
+    if (changed) { writeJson(file, rules); log(`[risk] rules for ${accounts.filter((a) => a.on).length} account(s)`); }
+  }
+  handler.publish = publish;
   return handler;
 }

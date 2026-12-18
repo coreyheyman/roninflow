@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from 'react-dom';
 import { X, ChevronDown, CalendarDays, Check, TrendingUp, TrendingDown, Wallet } from 'lucide-react';
 import { useStore } from '../store/store';
+import { IS_RFX } from '../lib/rfxHost';
 import { fmtMoney, fmtDate, datePresets, MONTHS_LONG, keyOf, pad } from '../lib/stats';
 
 /** Money that respects privacy mode (eye icon in the top bar). */
@@ -110,6 +111,7 @@ export function Drawer({ open, onClose, children }) {
 
 /** Click-outside popover anchored under its trigger. */
 export function Popover({ trigger, children, align = 'left', width, className = '', up = false, block = false, portal = false }) {
+  const usePortal = portal || IS_RFX;
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const popRef = useRef(null);
@@ -120,30 +122,38 @@ export function Popover({ trigger, children, align = 'left', width, className = 
     document.addEventListener('mousedown', h);
     return () => document.removeEventListener('mousedown', h);
   }, [open]);
-  // portal: drawn over the whole page (fixed, next to the trigger), so a small card or a scroll box can't cut it off
+  // portal: drawn over the whole page (fixed, clamped strictly inside the viewport), so nothing can clip off-screen
   useLayoutEffect(() => {
-    if (!open || !portal) return undefined;
+    if (!open || !usePortal) return undefined;
     const place = () => {
       const r = ref.current?.getBoundingClientRect();
       if (!r) return;
-      const w = Math.min(width || 260, window.innerWidth - 16);
-      const left = Math.max(8, Math.min(window.innerWidth - w - 8, align === 'right' ? r.right - w : r.left));
-      const below = window.innerHeight - r.bottom - 14, above = r.top - 14;
-      const need = popRef.current?.scrollHeight || 260; // the menu's own height once it's drawn
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const measuredW = popRef.current?.offsetWidth || 0;
+      const desiredW = width ? Math.min(width, vw - 16) : Math.min(measuredW || 260, vw - 16);
+      const left = Math.max(8, Math.min(vw - desiredW - 8, align === 'right' ? r.right - desiredW : r.left));
+      const below = Math.max(120, vh - r.bottom - 14);
+      const above = Math.max(120, r.top - 14);
+      const need = popRef.current?.scrollHeight || 260;
       const flip = up ? (above >= need || above >= below) : (below < Math.min(need, 260) && above > below);
-      setPos({ left, width: w, ...(flip ? { bottom: window.innerHeight - r.top + 6, maxHeight: above } : { top: r.bottom + 6, maxHeight: below }) });
+      setPos({
+        left,
+        ...(width ? { width: desiredW } : { maxWidth: vw - 16 }),
+        ...(flip ? { bottom: Math.max(8, vh - r.top + 6), maxHeight: above } : { top: Math.max(8, r.bottom + 6), maxHeight: below }),
+      });
     };
     place();
-    const raf = requestAnimationFrame(place); // again with the menu's real height
+    const raf = requestAnimationFrame(place);
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => { cancelAnimationFrame(raf); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [open, portal, width, align, up]);
-  // in-place: nudge it sideways (and narrow it) so it never runs off the screen, e.g. on a phone
+  }, [open, usePortal, width, align, up]);
+  // in-place fallback for standalone non-portal popovers
   const inRef = useRef(null);
   useLayoutEffect(() => {
     const el = inRef.current;
-    if (!open || portal || !el) return undefined;
+    if (!open || usePortal || !el) return undefined;
     const fit = () => {
       el.style.transform = ''; el.style.maxWidth = `${window.innerWidth - 16}px`;
       const r = el.getBoundingClientRect();
@@ -155,16 +165,16 @@ export function Popover({ trigger, children, align = 'left', width, className = 
     fit();
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
-  }, [open, portal, up]);
-  const portalTarget = usePortalTarget(open && portal);
+  }, [open, usePortal, up]);
+  const portalTarget = usePortalTarget(open && usePortal);
   const body = typeof children === 'function' ? children(() => setOpen(false)) : children;
   return (
     <div ref={ref} style={{ position: 'relative', display: block ? 'flex' : 'inline-flex', width: block ? '100%' : undefined }} className={className}>
       {trigger({ open, toggle: () => setOpen((o) => !o) })}
-      {open && !portal && (
+      {open && !usePortal && (
         <div ref={(n) => { inRef.current = n; popRef.current = n; }} className="pop" style={{ [up ? 'bottom' : 'top']: 'calc(100% + 6px)', [align]: 0, width, overflowY: 'auto' }}>{body}</div>
       )}
-      {open && portal && pos && portalTarget && createPortal(
+      {open && usePortal && pos && portalTarget && createPortal(
         <div ref={popRef} className="pop pop-fixed" style={{ position: 'fixed', ...pos, overflowY: 'auto' }}>{body}</div>,
         portalTarget,
       )}

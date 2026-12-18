@@ -1,14 +1,15 @@
 // Merges round-trip trades from the connector inbox (connect.js on the server) into the journal.
 // Each journal trade remembers its connector record in `connId`; your tags, notes, ratings, reviews and
 // screenshots are never touched when the broker data updates.
-import { uid, pad, wallClock } from './stats';
+import { uid, pad, wallClock } from './stats.js';
 import { takesBalance } from './balance.js';
-import { guessInitial } from './importers';
-import { platformName } from './connectors';
+import { guessInitial } from './importers.js';
+import { platformName } from './connectors.js';
+import { mergeTwins } from './twins.js';
 
 const localIso = (iso) => wallClock(iso); // instant → wall-clock time in your time zone
 const BROKER = ['accountId', 'symbol', 'contract', 'direction', 'qty', 'entry', 'exit', 'entryPrice', 'exitPrice', 'fees', 'pnl'];
-const annotated = (t) => t.reviewed || (t.notes && String(t.notes).trim()) || t.tags?.length || t.screenshots?.length || t.blockers?.length || t.rating || t.strategyId;
+const annotated = (t) => t.reviewed || t.plan || (t.notes && String(t.notes).trim()) || t.tags?.length || t.screenshots?.length || t.blockers?.length || t.rating || t.strategyId;
 const ms = (iso) => new Date(iso).getTime();
 
 export function applyConnectBatch(state, records, cursor, balances) {
@@ -22,10 +23,15 @@ export function applyConnectBatch(state, records, cursor, balances) {
   const drop = new Set();
   const newAccounts = [];
 
-  for (const r of records) {
+  // A correction in the same import supersedes its earlier record.
+  for (const r of new Map(records.map(row => [row.id, row])).values()) {
     if (r.removed) {
       const i = byConn.get(r.id);
-      if (i !== undefined && !annotated(trades[i])) { drop.add(i); removed++; }
+      if (i !== undefined && trades[i].atasId) {
+        // Removing a connector correction cannot erase an independent ATAS record.
+        const {connId, ...kept} = trades[i];
+        trades[i] = kept;
+      } else if (i !== undefined && !annotated(trades[i])) { drop.add(i); removed++; }
       continue;
     }
     if (r.pnl === null || r.pnl === undefined || !r.entry) { skipped++; continue; }
@@ -42,13 +48,34 @@ export function applyConnectBatch(state, records, cursor, balances) {
     const i = byConn.get(r.id);
     if (i !== undefined) {
       const old = trades[i];
+      if (old.accountId !== accountId) { skipped++; continue; }
+      if (old.atasId && (old.direction!==broker.direction || old.symbol!==broker.symbol ||
+          Number(old.qty)!==Number(broker.qty) || Math.abs(ms(old.entry)-ms(broker.entry))>2000 ||
+          Math.abs(ms(old.exit)-ms(broker.exit))>2000)) { skipped++; continue; }
+      if (old.atasId && old.fees > 0 && !broker.fees) {
+        broker.fees=old.fees;
+        broker.pnl=Math.round((r.pnl-old.fees)*100)/100;
+      }
       if (BROKER.some((k) => String(old[k] ?? '') !== String(broker[k] ?? ''))) { trades[i] = { ...old, ...broker }; updated++; }
       continue;
     }
     // the same trade may already be in the journal (ATAS sync, a file import) → link instead of duplicating
     const e = ms(broker.entry), x = ms(broker.exit);
-    const j = trades.findIndex((t) => !t.connId && t.accountId === accountId && t.symbol === broker.symbol && t.direction === broker.direction
-      && Number(t.qty) === Number(broker.qty) && Math.abs(ms(t.entry) - e) <= 90000 && Math.abs(ms(t.exit) - x) <= 90000);
+    // Consecutive scalps can have the same size and direction seconds apart.
+    // Match one unambiguous execution by price and time, never proximity alone.
+    let j = -1;
+    for (let idx=0;idx<trades.length;idx++) {
+      const t=trades[idx];
+      if (!t.connId && t.accountId === accountId
+      && t.symbol === broker.symbol && t.direction === broker.direction && Number(t.qty) === Number(broker.qty)
+      && (!t.contract || !broker.contract || t.contract === broker.contract)
+      && Math.abs(Number(t.entryPrice) - Number(broker.entryPrice)) < 0.0001
+      && Math.abs(Number(t.exitPrice) - Number(broker.exitPrice)) < 0.0001
+      && Math.abs(ms(t.entry) - e) <= 2000 && Math.abs(ms(t.exit) - x) <= 2000) {
+        if (j!==-1) { j=-1; break; }
+        j=idx;
+      }
+    }
     if (j >= 0) { trades[j] = { ...trades[j], connId: r.id }; byConn.set(r.id, j); linked++; continue; }
     fresh.push({ id: uid('t'), ...broker, connId: r.id, source: r.source, tags: [], notes: '', rating: 0, reviewed: false, screenshots: [], strategyId: null });
     byConn.set(r.id, -1);
@@ -75,11 +102,11 @@ export function applyConnectBatch(state, records, cursor, balances) {
       if (k >= 0) accounts[k] = { ...accounts[k], initial: Math.round((live - known) * 100) / 100 };
     }
   }
-  const next = { ...state, accounts, trades: [...fresh.reverse(), ...trades], settings: { ...state.settings, sync: syncSettings, connect: { ...sync, lastSync: new Date().toISOString(), ...(cursor != null ? { cursor } : {}) } } };
+  const next = { ...state, accounts, trades: mergeTwins([...fresh.reverse(), ...trades]), settings: { ...state.settings, sync: syncSettings, connect: { ...sync, lastSync: new Date().toISOString(), ...(cursor != null ? { cursor } : {}) } } };
   if (added) {
     const net = fresh.reduce((s, t) => s + t.pnl, 0);
     const from = [...new Set(fresh.map((t) => platformName(t.source)))].join(', ');
-    next.notifications = [{ id: uid('n'), title: `${added} new trade${added > 1 ? 's' : ''} from ${from}`, body: `Net ${net >= 0 ? '+' : '-'}$${Math.abs(net).toFixed(2)} · review them in your Inbox`, date: localIso(new Date().toISOString()), read: false, link: '#/journal/inbox' }, ...state.notifications];
+    next.notifications = [{ id: uid('n'), title: `${added} new trade${added > 1 ? 's' : ''} from ${from}`, body: `Net ${net >= 0 ? '+' : '-'}$${Math.abs(net).toFixed(2)} · review them in your Inbox`, date: localIso(new Date().toISOString()), read: false, link: '#/journal/inbox' }, ...(state.notifications || [])];
   }
   return { next, added, updated, linked, removed, skipped, newAccounts };
 }

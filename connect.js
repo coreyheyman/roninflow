@@ -53,15 +53,17 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
   if (!db.token) db.token = crypto.randomBytes(24).toString('base64url');
 
   let timer = null;
+  const flush = () => {
+    clearTimeout(timer);
+    fs.mkdirSync(dataDir, { recursive: true });
+    const out = vault ? { ...db, apis: undefined, apisEnc: vault.encrypt(db.apis || {}) } : db;
+    fs.writeFileSync(file + '.tmp', JSON.stringify(out), { mode: 0o600, flush: true });
+    fs.renameSync(file + '.tmp', file);
+  };
   const save = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      try {
-        fs.mkdirSync(dataDir, { recursive: true });
-        const out = vault ? { ...db, apis: undefined, apisEnc: vault.encrypt(db.apis || {}) } : db;
-        fs.writeFileSync(file + '.tmp', JSON.stringify(out), { mode: 0o600 });
-        fs.renameSync(file + '.tmp', file);
-      } catch (e) { log('[connect] could not save', e.message); }
+      try { flush(); } catch (e) { log('[connect] could not save', e.message); }
     }, 250);
   };
   save();
@@ -99,7 +101,10 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
     })));
     const seen = new Set();
     for (const t of trades) {
-      const id = `${source}|${account}|${contract}|${t.entry}`;
+      const base = `${source}|${account}|${contract}|${t.entry}`;
+      // Multiple flat-to-flat trades can start in one millisecond.
+      let id = base, suffix = 1;
+      while (seen.has(id)) id = base + '#' + (++suffix);
       seen.add(id);
       const pv = list.find((f) => f.pointValue)?.pointValue || POINT_VALUES[t.symbol];
       const gross = pv ? (t.exitPrice - t.entryPrice) * (t.direction === 'Long' ? 1 : -1) * pv * t.qty : NaN;
@@ -135,7 +140,11 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
       const side = sideOf(f.side ?? f.action, rawQty);
       const account = String(f.account ?? body.account ?? 'Default').trim();
       if (!time || !contract || !Number.isFinite(price) || !rawQty || !side) { result.rejected.push({ index: i, kind: 'fill', reason: !time ? 'time needs a timezone (ISO with Z/offset, or epoch ms)' : 'needs symbol, side, qty and price' }); return; }
-      const id = `${source}|${f.id ?? f.fillId ?? f.execId ?? `${account}|${contract}|${time}|${side}|${Math.abs(rawQty)}|${price}`}`;
+      const originalId = `${source}|${f.id ?? f.fillId ?? f.execId ?? `${account}|${contract}|${time}|${side}|${Math.abs(rawQty)}|${price}`}`;
+      // Some providers reuse execution numbers across accounts. Preserve
+      // existing journal IDs, assigning a distinct stable key on collision.
+      const id = db.fills[originalId] && db.fills[originalId].account !== account
+        ? JSON.stringify([source, account, originalId]) : originalId;
       const group = `${source}|${account}|${contract}`;
       const rec = { id, group, account, contract, root: rootSymbol(contract), time, side, qty: Math.abs(rawQty), price, commission: Math.abs(num(f.commission ?? f.fee ?? f.fees)) || 0, pointValue: num(f.pointValue ?? f.multiplier) || undefined, spot: f.spot === true || undefined, closes: num(f.closes) > 0 ? num(f.closes) : undefined };
       const prev = db.fills[id];
@@ -182,7 +191,10 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
       else s.heartbeat = { ...prev, platform, version, at: prev.at || new Date().toISOString() };
     }
     if (result.fills || result.trades) log(`[connect] ${source}: +${result.fills} fills, +${result.trades} trades`);
-    save();
+    // The desktop can stop the journal immediately after HTTP success.
+    // Commit fills and repricings before acknowledging, including retries.
+    if (fills.length || body.trades?.length) flush();
+    else save();
     return result;
   }
 
@@ -260,13 +272,7 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
         const asked = Number(url.searchParams.get('since') || 0);
         const since = asked > db.seq ? 0 : asked;
         const items = Object.values(db.trades).filter((t) => t.seq > since).sort((a, b) => a.seq - b.seq).slice(0, 2000);
-        // live balances from add-on heartbeats in the last 2 minutes
-        const balances = [];
-        for (const [source, src] of Object.entries(db.sources)) {
-          const hb = src.heartbeat;
-          if (!hb?.balances?.length || Date.now() - new Date(hb.at).getTime() > 120000) continue;
-          for (const b of hb.balances) if (Date.now() - new Date(b.at || hb.at).getTime() <= 120000) balances.push({ ...b, source, at: b.at || hb.at });
-        }
+        const balances = handler.balances();
         return send(res, 200, { seq: items.length ? items[items.length - 1].seq : since, latest: db.seq, reset: asked > db.seq, more: items.length === 2000, trades: items, balances });
       }
       if (req.method === 'GET' && route === '/status') {
@@ -321,6 +327,20 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
     }
   };
   /** Trades in the inbox (for the price-data list: which contracts were traded on which days). */
+  handler.balances = () => {
+    const balances = [];
+    for (const [source, src] of Object.entries(db.sources)) {
+      const hb = src.heartbeat;
+      if (!hb?.balances?.length || Date.now()-Date.parse(hb.at)>120000) continue;
+      for (const b of hb.balances) {
+        const age = Date.now()-Date.parse(b.at || hb.at);
+        if (age >= -5000 && age <= 120000) balances.push({...b,source,at:b.at || hb.at});
+      }
+    }
+    return balances;
+  };
+  handler.cursor = () => db.seq;
+  handler.since = (cursor) => Object.values(db.trades).filter(t => t.seq > cursor).sort((a,b) => a.seq - b.seq);
   handler.recentTrades = () => Object.values(db.trades).filter((t) => t && !t.removed && t.kind === 'trade' && t.entry);
   /** Where price bars dropped by file-based add-ons (MetaTrader, Sierra Chart) go — set by the server. */
   handler.barsSink = null;

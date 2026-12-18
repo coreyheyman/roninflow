@@ -530,7 +530,7 @@ export function PostPanel({ date, entry }) {
 }
 
 // ---------- settings ----------
-export function PlaybookSettings({ open, onClose, initialTab = 'pre' }) {
+export function PlaybookSettings({ open, onClose, initialTab = 'pre', initialAccount = '', riskOnly = false }) {
   const { state, setSetting } = useStore();
   const toast = useToast();
   const [pb, setPb] = useState(null);
@@ -538,10 +538,13 @@ export function PlaybookSettings({ open, onClose, initialTab = 'pre' }) {
   const [who, setWho] = useState('default'); // which plan the risk tab is editing: 'default', 'profile:<id>' or an account id
   const [saveAs, setSaveAs] = useState(null); // { name, maxDD } while naming a new profile
   const [tab, setTab] = useState(initialTab);
-  const [was, setWas] = useState(open);
+  const [was, setWas] = useState(false);
+  const [source, setSource] = useState('');
+  const current = JSON.stringify([state.settings.risk, state.settings.riskByAccount, state.settings.riskProfiles]);
   if (was !== open) {
     setWas(open);
     if (open) {
+      setSource(current);
       setTab(initialTab);
       setPb(JSON.parse(JSON.stringify(playbookOf(state))));
       const profiles = profilesOf(state).map((p) => ({ ...p, plan: withTierDD({ ...DEFAULT_RISK, ...p.plan }) }));
@@ -549,7 +552,7 @@ export function PlaybookSettings({ open, onClose, initialTab = 'pre' }) {
       const own = Object.fromEntries(Object.entries(state.settings.riskByAccount || {}).map(([id, v]) => [id, !v ? v : v.profile ? (profiles.some((p) => p.id === v.profile) ? { profile: v.profile } : null) : withTierDD(riskOf(state, id))]));
       setPlans(JSON.parse(JSON.stringify({ default: withTierDD(defaultRiskOf(state)), own, profiles })));
       setSaveAs(null);
-      setWho(state.settings.account !== 'all' && state.accounts.some((a) => a.id === state.settings.account) ? state.settings.account : 'default');
+      setWho(initialAccount || (state.settings.account !== 'all' && state.accounts.some((a) => a.id === state.settings.account) ? state.settings.account : 'default'));
     }
   }
   if (!open || !pb) return null;
@@ -588,9 +591,9 @@ export function PlaybookSettings({ open, onClose, initialTab = 'pre' }) {
   const TABS = [['pre', 'Pre-market routine'], ['post', 'Post-market routine'], ['regimes', 'Market conditions'], ['blockers', 'Edge blockers'], ['risk', 'Risk tiers']];
   return (
     <Modal open={open} onClose={onClose} width={1040}>
-      <ModalHead title="Playbook settings" sub="Edit your routines, market conditions, edge blockers and risk rules" onClose={onClose} />
+      <ModalHead title={riskOnly ? "Risk tiers and profiles" : "Playbook settings"} sub={riskOnly ? "Shared with the built-in trading journal" : "Edit your routines, market conditions, edge blockers and risk rules"} onClose={onClose} />
       <div className="row gap6 wrap" style={{ padding: '6px 24px 0' }}>
-        {TABS.map(([k, l]) => <button key={k} className={`chip ${tab === k ? 'on' : ''}`} style={{ padding: '6px 12px' }} onClick={() => setTab(k)}>{l}</button>)}
+        {!riskOnly && TABS.map(([k, l]) => <button key={k} className={`chip ${tab === k ? 'on' : ''}`} style={{ padding: '6px 12px' }} onClick={() => setTab(k)}>{l}</button>)}
       </div>
       <div className="modal-body col gap8" style={{ minHeight: 360 }}>
         {tab === 'pre' && (
@@ -741,18 +744,19 @@ export function PlaybookSettings({ open, onClose, initialTab = 'pre' }) {
         )}
       </div>
       <div className="modal-foot">
-        <button className="btn" onClick={() => { setSetting('playbook', null); setSetting('risk', null); setSetting('riskByAccount', null); toast('Playbook reset to defaults — risk profiles kept'); onClose(); }}>Reset to defaults</button>
+        {!riskOnly && <button className="btn" onClick={() => { setSetting('playbook', null); setSetting('risk', null); setSetting('riskByAccount', null); toast('Playbook reset to defaults — risk profiles kept'); onClose(); }}>Reset to defaults</button>}
         <div className="grow" />
         <button className="btn" onClick={onClose}>Cancel</button>
         <button className="btn white" onClick={() => {
-          setSetting('playbook', pb);
+          if (source !== current) { toast('Risk plans changed in another window. Reopen this editor to review them.'); return; }
+          if (!riskOnly) setSetting('playbook', pb);
           // damageDD / riskOffDD mirror the first two tiers' thresholds, for older versions of the app
           const legacy = (pl) => { const d = tierDD(pl); return { ...pl, damageDD: d[0] ?? pl.damageDD, riskOffDD: d[1] ?? pl.riskOffDD }; };
           setSetting('risk', legacy(plans.default));
           setSetting('riskProfiles', plans.profiles.length ? plans.profiles.map((p) => ({ ...p, plan: legacy(p.plan) })) : null);
           const own = Object.fromEntries(Object.entries(plans.own).filter(([id, v]) => v && state.accounts.some((a) => a.id === id) && (!v.profile || plans.profiles.some((p) => p.id === v.profile))).map(([id, v]) => [id, v.profile ? { profile: v.profile } : legacy(v)]));
           setSetting('riskByAccount', Object.keys(own).length ? own : null);
-          toast('Playbook saved'); onClose();
+          toast(riskOnly ? 'Saving risk plan…' : 'Playbook saved'); onClose();
         }}><Check size={15} /> Save</button>
       </div>
     </Modal>

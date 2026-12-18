@@ -1,6 +1,7 @@
 // The dashboard's widget library: what each widget is, where it's listed and how big it starts.
 // Sizes are in grid units (12 columns; rows are ROW_H px tall with GAP px between them).
 import { pack, normalize } from './grid';
+import { IS_RFX, RFX_DASH_KEY, RFX_DEFAULT_DASHBOARD_LAYOUT } from './rfxHost';
 
 export const ROW_H = 40;
 export const GAP = 20;
@@ -113,6 +114,7 @@ const OLD_IDS = { kpis: KPIS, hold: ['hold', 'recent'], blockers: ['risk', 'bloc
 /** The layout a dashboard starts with before it's been customised. */
 export function presetLayout(name, oldWidgets) {
   if (PRESETS[name]) return pack(PRESETS[name], WIDGETS);
+  if (IS_RFX && name === 'My Dashboard') return RFX_DEFAULT_DASHBOARD_LAYOUT.map((i) => ({ ...i }));
   if (!Array.isArray(oldWidgets)) return DEFAULT_LAYOUT.map((i) => ({ ...i }));
   const keep = new Set(oldWidgets.flatMap((id) => OLD_IDS[id] || [id]));
   return normalize(DEFAULT_LAYOUT.filter((i) => keep.has(i.id)), WIDGETS);
@@ -120,8 +122,9 @@ export function presetLayout(name, oldWidgets) {
 
 /** A dashboard's layout: the saved one, or its preset. */
 export function layoutFor(settings, name) {
-  const saved = settings?.dashLayouts?.[name];
-  return saved ? normalize(saved, WIDGETS) : presetLayout(name, name === 'My Dashboard' ? settings?.dashboardWidgets : undefined);
+  const key = IS_RFX && name === 'My Dashboard' ? RFX_DASH_KEY : name;
+  const saved = settings?.dashLayouts?.[key];
+  return saved ? normalize(saved, WIDGETS) : presetLayout(name, !IS_RFX && name === 'My Dashboard' ? settings?.dashboardWidgets : undefined);
 }
 
 /** A widget's option value (falls back to the option's default). */

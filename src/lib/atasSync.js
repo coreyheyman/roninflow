@@ -1,6 +1,7 @@
 // Applies trades streamed from the ATAS "Journal Sync" add-on to the journal state.
 import { rootSymbol, toLocal, guessInitial } from './importers';
 import { uid, pad, wallClock } from './stats';
+import { mergeTwins } from './twins.js';
 
 const localIso = (d) => wallClock(d); // instant → wall-clock time in your time zone
 const RX = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/;
@@ -163,7 +164,7 @@ export function applyAtasBatch(state, dtos) {
   const next = {
     ...state,
     accounts,
-    trades: groupAtasTrades([...fresh.reverse(), ...trades], grouping),
+    trades: mergeTwins(groupAtasTrades([...fresh.reverse(), ...trades], grouping)),
     settings: { ...state.settings, sync: { ...sync, detectedTz, lastSync: new Date().toISOString(), lastAdded: added || sync.lastAdded || 0 } },
   };
   if (added) {
@@ -187,6 +188,8 @@ export function explodeTrade(t) {
   const user = Object.fromEntries(USER_FIELDS.map((k) => [k, t[k]]));
   return t.fills.map((f, k) => ({
     ...user, source: 'atas', id: k === 0 ? t.id : `${t.id}_${k}`, _group: t.id,
+    // the connector record this position is linked to stays on its first fill (see combine)
+    ...(k === 0 && t.connId ? { connId: t.connId, contract: t.contract, connSource: t.connSource || t.source } : {}),
     accountId: t.accountId, symbol: t.symbol, direction: t.direction,
     qty: f.qty, entry: f.entry, exit: f.exit, entryPrice: f.entryPrice, exitPrice: f.exitPrice, fees: f.fees, pnl: f.pnl, atasId: f.atasId,
   }));
@@ -200,8 +203,10 @@ function combine(legs) {
   const uniq = (a) => [...new Set(a.filter((x) => x !== undefined && x !== null && x !== ''))];
   const notes = uniq(legs.map((l) => (l.notes || '').trim()));
   const { _group, ...base } = primary; // eslint-disable-line no-unused-vars
+  const linked = legs.find((l) => l.connId);
   return {
     ...base,
+    ...(linked ? { connId: linked.connId, contract: linked.contract, connSource: linked.connSource } : {}),
     id: primary._group || primary.id,
     source: 'atas',
     qty,

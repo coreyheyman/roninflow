@@ -51,6 +51,7 @@ function newest(p) {
   return t;
 }
 function buildIfNeeded() {
+  if (process.env.RFX_SKIP_BUILD === '1') return;
   const built = fs.existsSync(path.join(DIST, 'index.html')) ? fs.statSync(path.join(DIST, 'index.html')).mtimeMs : 0;
   const src = Math.max(newest(path.join(root, 'src')), newest(path.join(root, 'index.html')), newest(path.join(root, 'vite.config.js')), newest(path.join(root, 'public')));
   if (built && src <= built && process.env.FORCE_BUILD !== '1') return;
@@ -263,7 +264,24 @@ function handle(req, res) {
 
 // Loopback only while network access is off; all interfaces (IPv4 + IPv6) while it's on.
 let servers = [];
+// The desktop host owns this child. Exit on IPC disconnect even after a crash.
+const embedded = process.env.RFX_EMBEDDED_JOURNAL === '1';
+if (embedded) {
+  if (process.send) process.once('disconnect', () => process.exit(0));
+  // loaded only inside RoninFlowX, so the standalone server (and its Docker image) never needs these files
+  Promise.all([import('./nativeJournal.js'), import('./standaloneSync.js')]).then(([{ nativeJournal }, { standaloneSync }]) => {
+    const run = nativeJournal(dataApi, connectApi, shotsApi, log, riskApi);
+    setInterval(run, 2000).unref();
+    run();
+    if (process.send) {
+      const sync = standaloneSync(DATA_DIR, dataApi, status => process.send?.({type:'sync', status}));
+      process.on('message', m => { if (m?.type==='pair') sync.configure(m); });
+      setInterval(sync.tick, 15000).unref();
+    }
+  }).catch((e) => log('[native journal] ' + e.message));
+}
 function bind(lan) {
+  if (embedded) lan = false;
   const old = servers;
   servers = [];
   Promise.all(old.map((s) => new Promise((r) => { s.close(() => r()); s.closeAllConnections?.(); }))).then(() => {

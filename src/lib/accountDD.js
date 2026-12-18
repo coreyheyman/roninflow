@@ -5,8 +5,8 @@
 // Trailing floors usually stop once they reach the starting balance (a.ddLock !== false).
 // Intraday peaks: the highest balance ever seen live from ATAS (balance + open P&L) and the highest closed
 // balance after any trade — unrealized highs from before live balances existed can't be known.
-import { accountBalanceInfo } from './balance';
-import { equityCurve, groupByDay, todayKey } from './stats';
+import { accountBalanceInfo } from './balance.js';
+import { equityCurve, groupByDay, todayKey } from './stats.js';
 
 export const DD_TYPES = [
   { id: 'static', label: 'Static', note: 'Floor stays at starting balance − max drawdown.' },

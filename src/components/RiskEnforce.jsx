@@ -28,11 +28,11 @@ function Num({ value, onChange, placeholder, prefix, step = 1, min = 0, width = 
   );
 }
 
-export default function RiskEnforce() {
+export default function RiskEnforce({ initialAccount = '' }) {
   const { state, setSetting } = useStore();
   const toast = useToast();
-  const accounts = useMemo(() => state.accounts.filter((a) => a.status !== 'Breached' || state.settings.riskEnforce?.[a.id]?.on), [state.accounts, state.settings.riskEnforce]);
-  const [id, setId] = useState(() => (accounts.some((a) => a.id === state.settings.account) ? state.settings.account : accounts[0]?.id || ''));
+  const accounts = useMemo(() => state.accounts.filter((a) => a.id === initialAccount || a.status !== 'Breached' || state.settings.riskEnforce?.[a.id]?.on), [state.accounts, state.settings.riskEnforce, initialAccount]);
+  const [id, setId] = useState(() => initialAccount || (accounts.some((a) => a.id === state.settings.account) ? state.settings.account : accounts[0]?.id || ''));
   const [live, setLive] = useState(null);
   useEffect(() => {
     let alive = true;
@@ -44,7 +44,7 @@ export default function RiskEnforce() {
 
   if (!accounts.length) return <div className="muted">Add an account first — rules are set per account.</div>;
   const cfg = enforceOf(state, id);
-  const set = (patch) => setSetting('riskEnforce', { ...(state.settings.riskEnforce || {}), [id]: { ...cfg, ...patch } });
+  const set = (patch) => setSetting('riskEnforce', old => ({ ...old, [id]: { ...DEFAULT_ENFORCE, ...old?.[id], ...patch } }));
   const r = tierOf(state, id);
   const rules = rulesFor({ ...state, settings: { ...state.settings, riskEnforce: { ...(state.settings.riskEnforce || {}), [id]: { ...cfg, on: true } } } }, id); // as if it were on
   const tierDll = Number(r?.tier.dailyLL) || 0;
@@ -81,7 +81,7 @@ export default function RiskEnforce() {
 
       <div className="row gap8 wrap" style={{ alignItems: 'center' }}>
         <span className="label" style={{ margin: 0 }}>Account</span>
-        <select className="select" style={{ maxWidth: 320 }} value={id} onChange={(e) => setId(e.target.value)}>
+        <select className="select" style={{ maxWidth: 320 }} value={id} disabled={!!initialAccount} onChange={(e) => setId(e.target.value)}>
           {accounts.map((a) => <option key={a.id} value={a.id}>{a.name || a.id}{state.settings.riskEnforce?.[a.id]?.on ? ' — enforced' : ''}</option>)}
         </select>
         <div className="grow" />
@@ -162,8 +162,8 @@ export default function RiskEnforce() {
 
           <label className="label">ATAS Risk Management</label>
           <div>
-            <label className="row gap8" style={{ fontSize: 13 }}><input type="checkbox" className="cbx" checked={cfg.setAtas !== false} onChange={(e) => set({ setAtas: e.target.checked })} /> Keep this account’s ATAS Risk Management in step</label>
-            <div className="re-help">Sets ATAS’s own loss limit to the daily loss limit (lowered as the trailing drawdown tightens), and its max trades and losses-in-a-row to the limits above. Its profit target, reset time and response mode stay as you set them in ATAS.</div>
+            <label className="row gap8" style={{ fontSize: 13 }}><input type="checkbox" className="cbx" checked={cfg.setAtas !== false} onChange={(e) => set({ setAtas: e.target.checked })} /> Keep this account’s {initialAccount ? 'RoninFlowX and ATAS' : 'ATAS'} Risk Management in step</label>
+            <div className="re-help">{initialAccount && 'RoninFlowX can tighten native limits. Stricter native limits stay in effect. '}Sets ATAS’s own loss limit to the daily loss limit (lowered as the trailing drawdown tightens), and its max trades and losses-in-a-row to the limits above. Its profit target, reset time and response mode stay as you set them in ATAS.</div>
           </div>
         </div>
       </div>
