@@ -1023,7 +1023,17 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
   const tickCoverFile = path.join(dataDir, 'ticks-covered.json');
   let tickCover = {};
   try { tickCover = JSON.parse(fs.readFileSync(tickCoverFile, 'utf8')) || {}; } catch { /* first run */ }
+  // hours saved before they had ended: what's there is served, and they're asked for again (once a minute while a
+  // replay waits) until a copy arrives after the hour is over
+  const tickOpen = {}; // "src|root|hour" → when it was saved
   const saveTickCover = () => { try { fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(tickCoverFile, JSON.stringify(tickCover)); } catch { /* best effort */ } };
+  // RoninFlowX before 2.4.1 answered for hours from before its engine last started with no ticks, and those were saved
+  // as complete, so a replay showed nothing and never asked again. Once: forget those, so they're asked for again.
+  if (!tickCover._rfxEmptyCleared) {
+    for (const [k, hours] of Object.entries(tickCover)) if (k.startsWith('roninflowx|')) for (const [h, n] of Object.entries(hours)) if (!n) delete hours[h];
+    tickCover._rfxEmptyCleared = 1;
+    if (!dropDirs) saveTickCover();
+  }
   const tickWant = {}; // "ROOT|hour" → { root, h, at, asked } — hours a replay is waiting for from ATAS
   const hoursIn = (from, to) => { const out = []; for (let h = from - (from % HOUR); h < to; h += HOUR) out.push(h); return out; };
   const coveredBy = (root, h) => {
@@ -1059,7 +1069,12 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
       for (const h of hours) { const f = tickFile(src, root, h); if (!byHour.has(h) && fs.existsSync(plainOf(f))) readTicks(f); }
       const k = `${src}|${root}`;
       tickCover[k] = tickCover[k] || {};
-      for (const h of hours) { tickCover[k][h] = (readTicks(tickFile(src, root, h)) || []).length; delete tickWant[`${root}|${h}`]; if (TWIN[root]) delete tickWant[`${TWIN[root]}|${h}`]; }
+      const nowS = Date.now() / 1000;
+      for (const h of hours) {
+        tickCover[k][h] = (readTicks(tickFile(src, root, h)) || []).length;
+        delete tickWant[`${root}|${h}`]; if (TWIN[root]) delete tickWant[`${TWIN[root]}|${h}`];
+        if (h + HOUR > nowS) tickOpen[`${k}|${h}`] = Date.now(); else delete tickOpen[`${k}|${h}`];
+      }
       saveTickCover();
     }
     return n;
@@ -1096,9 +1111,18 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
         await tickInflight.get(key);
         cov = coveredBy(root, h);
       }
+      const openAt = cov && tickOpen[`${cov.src}|${cov.root}|${h}`];
       if (cov) {
         have.push(h); sources.add(cov.src);
         for (const t of readTicks(tickFile(cov.src, cov.root, h)) || []) if (t[0] >= from * 1000 && t[0] < to * 1000) out.push(t);
+      }
+      if (openAt && atas2 && Date.now() - openAt > 60e3) {
+        // saved before the hour was over: ask for the rest (the platform resends the whole hour)
+        const k = `${root}|${h}`;
+        if (!tickWant[k]) tickWant[k] = { root, h, at: Date.now(), asked: {} };
+        tickWant[k].seen = Date.now(); tickWant[k].seq = seq;
+      } else if (cov) {
+        // have it
       } else if (atas2) {
         pending.push(h);
         const k = `${root}|${h}`;
