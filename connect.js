@@ -182,6 +182,7 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
 
     const s = touch(source, { posts: (db.sources[source]?.posts || 0) + 1 });
     s.fills += result.fills; s.trades += result.trades;
+    if (result.fills || result.trades) s.lastFill = new Date().toISOString(); // the status pill's tie-break between two live platforms
     if (body.heartbeat || body.platform || body.version) {
       // fill posts carry platform/version only; heartbeats carry balances — merge so neither wipes the other
       const prev = s.heartbeat || {};

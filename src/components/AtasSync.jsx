@@ -5,7 +5,9 @@ import { useConnect } from './ConnectSync';
 import { Modal, ModalHead, Switch, Seg, useToast, Private } from './ui';
 import { useJournalOs, OS_OPTIONS } from '../lib/journalOs';
 import { standardOffset } from '../lib/importers';
-import { fmtDate, fmtTime12, fmtMoney } from '../lib/stats';
+import { fmtDate, fmtTime12, fmtMoney, wallClock } from '../lib/stats';
+import { platformName } from '../lib/connectors';
+import { primaryConnection } from '../lib/primaryConnection';
 import { takesBalance } from '../lib/balance';
 
 const Ctx = createContext({ status: {}, open: () => {}, checkNow: () => {} });
@@ -117,29 +119,35 @@ export function SyncPill() {
   const connect = useConnect();
   const refreshConnect = connect.refresh;
   useEffect(() => { refreshConnect(); const t = setInterval(refreshConnect, 20000); return () => clearInterval(t); }, [refreshConnect]);
+  // the platform picked for price data in Settings counts as the main one when two are live
+  const [chosen, setChosen] = useState(null);
+  useEffect(() => { fetch('/api/candles/config').then((r) => (r.ok ? r.json() : null)).then((c) => setChosen(c?.addonSource || null)).catch(() => {}); }, []);
   const on = state.settings.sync?.enabled;
-  const live = on && status.receiver === 'online' && status.addon === 'live';
-  // Inside RoninFlowX (or once it has sent anything), the pill shows that connection, unless ATAS is the one live.
-  const rfx = connect.status?.sources?.roninflowx;
-  const rfxAt = rfx?.heartbeat?.at || rfx?.lastSeen;
-  const rfxLive = !!rfxAt && Date.now() - new Date(rfxAt).getTime() < 90000;
-  if ((rfx || window.rfxDesktop) && !(live && !rfxLive)) {
+  const atasLive = on && status.receiver === 'online' && status.addon === 'live';
+  // ATAS counts once this journal uses it (it has sent something, or it was picked in setup)
+  const atasUsed = atasLive || !!status.heartbeat?.at || (state.settings.platforms || []).includes('atas') || state.trades.some((t) => t.atasId);
+  const primary = primaryConnection({
+    atas: { used: atasUsed, live: atasLive, heartbeatAt: status.heartbeat?.at, lastTradeAt: state.settings.sync?.lastSync },
+    sources: connect.status?.sources, chosen, platforms: state.settings.platforms, insideRfx: !!window.rfxDesktop,
+  });
+  if (!primary) return null;
+  if (primary.id === 'atas' || status.remote) {
+    const color = !on ? 'var(--muted-2)' : atasLive ? 'var(--primary)' : status.receiver === 'online' ? 'var(--warn)' : 'var(--muted-2)';
+    const label = status.remote ? 'Synced via PC' : !on ? 'Sync off' : atasLive ? 'ATAS live' : status.receiver === 'online' ? 'Waiting for ATAS' : 'ATAS offline';
     return (
-      <button className="btn sm ghost sync-pill" onClick={() => navigate('connections')} title={`RoninFlowX Journal Sync · ${rfxLive ? 'live' : 'not heard from'}`} style={{ gap: 8, color: 'var(--fg-2)' }}>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: rfxLive ? 'var(--primary)' : 'var(--warn)', flexShrink: 0, boxShadow: rfxLive ? '0 0 0 3px color-mix(in srgb, var(--pos-strong) 20%, transparent)' : undefined }} />
-        <span className="sync-lbl">{rfxLive ? 'RoninFlowX live' : 'Waiting for RoninFlowX'}</span>
+      <button className="btn sm ghost sync-pill" onClick={open} title={`ATAS auto sync · ${label}`} style={{ gap: 8, color: 'var(--fg-2)' }}>
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0, boxShadow: atasLive ? '0 0 0 3px color-mix(in srgb, var(--pos-strong) 20%, transparent)' : undefined }} />
+        <span className="sync-lbl">{label}</span>
       </button>
     );
   }
-  const color = !on ? 'var(--muted-2)' : live ? 'var(--primary)' : status.receiver === 'online' ? 'var(--warn)' : 'var(--muted-2)';
-  const label = status.remote ? 'Synced via PC' : !on ? 'Sync off' : live ? 'ATAS live' : status.receiver === 'online' ? 'Waiting for ATAS' : 'ATAS offline';
-  // only for journals that use ATAS (it has sent something, or it was picked in setup)
-  const usesAtas = live || !!status.heartbeat?.at || (state.settings.platforms || []).includes('atas') || state.trades.some((t) => t.atasId);
-  if (!usesAtas) return null;
+  const name = platformName(primary.id);
+  const heard = primary.heardAt ? wallClock(new Date(primary.heardAt).toISOString()) : null; // your time zone
+  const ago = heard ? ` · last heard ${fmtDate(heard)} ${fmtTime12(heard)}` : '';
   return (
-    <button className="btn sm ghost sync-pill" onClick={open} title={`ATAS auto sync · ${label}`} style={{ gap: 8, color: 'var(--fg-2)' }}>
-      <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0, boxShadow: live ? '0 0 0 3px color-mix(in srgb, var(--pos-strong) 20%, transparent)' : undefined }} />
-      <span className="sync-lbl">{label}</span>
+    <button className="btn sm ghost sync-pill" onClick={() => navigate('connections')} title={`${name} Journal Sync · ${primary.live ? 'live' : `not heard from${ago}`}`} style={{ gap: 8, color: 'var(--fg-2)' }}>
+      <span style={{ width: 8, height: 8, borderRadius: '50%', background: primary.live ? 'var(--primary)' : 'var(--warn)', flexShrink: 0, boxShadow: primary.live ? '0 0 0 3px color-mix(in srgb, var(--pos-strong) 20%, transparent)' : undefined }} />
+      <span className="sync-lbl">{primary.live ? `${name} live` : `Waiting for ${name}`}</span>
     </button>
   );
 }

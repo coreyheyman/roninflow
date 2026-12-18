@@ -2,6 +2,15 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+- **Status pill shows your primary connection:** the header no longer always says "Waiting for ATAS". It shows whichever platform is live (RoninFlowX, NinjaTrader, Quantower, ATAS…). When several are live, it prefers the one picked as the price-data source in Settings. Clicking it opens that connection.
+- **RoninFlowX's built-in journal improvements, now in RoninFlow too:**
+  - A trade that arrives from both ATAS and RoninFlowX (or another platform) is merged into one, keeping your notes, tags and screenshots.
+  - Connector trades only link to an existing trade when price and time match exactly, so back-to-back scalps of the same size stay separate.
+  - A screenshot captured once gets the same ID in every journal, so paired journals don't duplicate it, and screenshot edits from two windows merge.
+  - Per-account risk editor and the RoninFlowX window integration.
+- **Fixed:** in the days after a contract roll, background tick requests asked for the new contract for hours when you were still trading the old one.
+
 ## 2.3.7
 - **Fixed:** a breached or closed account no longer wipes out your Total P&L. NinjaTrader (and some prop firms) report a $0 balance once an account is breached, which the journal read as losing the whole starting balance (−$50,000 on a 50K account). A $0 balance is now ignored, so the account keeps its last real balance, and an account marked Breached stops taking balance updates. Journals that already saved the $0 are corrected automatically.
 
