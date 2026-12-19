@@ -2,12 +2,14 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
-## Unreleased
+## 2.4.1
 - **Fixed:** the trade table now remembers which columns you show or hide. They reset to the defaults every time the page opened. Columns added in later updates still start at their default.
 - **Fixed: tick replay from RoninFlowX.**
   - For hours from before RoninFlowX's engine last started, RoninFlowX answered with no ticks (or only the end of the hour). The journal saved that as the whole hour, so the replay showed nothing and never asked again. Those empty hours are now forgotten once and asked for again.
   - An hour saved before it was over is now topped up while a replay is open, instead of staying half empty.
   - Needs the matching RoninFlowX update, which only sends hours its engine holds from the start. Hours it lost to a restart come from the built-in journal's saved copy.
+
+**Updating:** restart RoninFlow and reopen the journal. RoninFlowX: run its update too, for the tick replay fix.
 
 ## 2.4.0
 - **Status pill shows your primary connection:** the header no longer always says "Waiting for ATAS". It shows whichever platform is live (RoninFlowX, NinjaTrader, Quantower, ATAS…). When several are live, it prefers the one picked as the price-data source in Settings. Clicking it opens that connection.
