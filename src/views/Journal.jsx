@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { hiddenColumns } from '../lib/journalColumns';
 import { List, LayoutGrid, Calendar, Plus, Upload, EllipsisVertical, ArrowUp, ArrowDown, EyeOff, Check, Trash, Inbox as InboxIcon, Clock, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useStore, useAccountTrades } from '../store/store';
 import { AccountPicker, DateRange, Seg, Popover, Money, Confirm, useToast } from '../components/ui';
@@ -28,14 +29,16 @@ const COLS = [
 export default function Journal({ sub }) {
   const openDay = useOpenDay();
   const isInbox = sub === 'inbox';
-  const { state, updateTrade, deleteTrades } = useStore();
+  const { state, updateTrade, deleteTrades, setSetting } = useStore();
   const toast = useToast();
   const all = useAccountTrades();
   const [range, setRange] = useState({ from: null, to: null });
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [view, setView] = useState('list');
   const [sort, setSort] = useState({ col: 'date', dir: 'desc' });
-  const [hidden, setHidden] = useState(() => COLS.filter((c) => c.hidden).map((c) => c.id));
+  // the columns you show or hide are remembered (they used to reset every time the page opened)
+  const hidden = hiddenColumns(state.settings.journalColumns, COLS);
+  const setHidden = (fn) => setSetting('journalColumns', { hidden: typeof fn === 'function' ? fn(hidden) : fn, known: COLS.map((c) => c.id) });
   const [sel, setSel] = useState([]);
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(25);
