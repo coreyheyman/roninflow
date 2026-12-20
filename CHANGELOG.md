@@ -2,6 +2,12 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+- **Prop firm deals (optional):** discount codes from the developer's affiliate partners, clearly marked as affiliate codes that earn a commission and support RoninFlow.
+  - They appear on Accounts → Prop firm deals, and as one line under the new optional "Prop firm" field when you add an account.
+  - Turn them off completely in Settings → General → Prop firm deals. Never shown in a shared journal.
+  - Plain links only: nothing is tracked or sent anywhere.
+
 ## 2.4.1
 - **Fixed:** the trade table now remembers which columns you show or hide. They reset to the defaults every time the page opened. Columns added in later updates still start at their default.
 - **Fixed: tick replay from RoninFlowX.**

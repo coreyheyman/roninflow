@@ -10,6 +10,8 @@ import { accountCost, accountBought, portfolioStats } from '../lib/accountStats'
 import { accountBalanceInfo } from '../lib/balance';
 import { accountDrawdown, DD_TYPES, ddTypeOf, ddTypeLabel, floorSeries } from '../lib/accountDD';
 import { profilesOf, riskSourceOf, matchingProfiles } from '../lib/playbook';
+import { PARTNERS, guessFirm } from '../lib/partners';
+import PartnerDeals, { PartnerHint, useDeals } from '../components/PartnerDeals';
 
 const AcctLogo = ({ name = '' }) => <div className="acct-logo">{(name.match(/[A-Za-z]/) || ['A'])[0].toUpperCase()}</div>;
 const STATUSES = ['Active', 'Breached', 'Passed', 'Funded'];
@@ -97,11 +99,20 @@ function AccountForm({ open, onClose, account }) {
   };
   const set = (k, num) => (e) => setF((x) => ({ ...x, [k]: num ? Number(e.target.value) : e.target.value }));
   const dupe = !account && state.accounts.some((a) => a.id === f.name.trim());
+  // the firm: picked, else guessed from the name ("APEX-50K-…") until you pick one
+  const firmSel = f.firm ?? (guessFirm(f.name)?.id || '');
   return (
     <Modal open={open} onClose={onClose} width={620}>
       <ModalHead title={account ? 'Edit account' : 'Add account'} sub="Track a prop-firm challenge, funded or personal account" onClose={onClose} />
       <div className="modal-body form-grid">
         <div className="field full"><label className="label">Account ID / name</label><input className="input" disabled={!!account} value={f.name} onChange={set('name')} placeholder="e.g. PA-50K-12345" />{dupe && <span className="neg" style={{ fontSize: 12, marginTop: 4 }}>An account with this ID already exists</span>}</div>
+        <div className="field full"><label className="label">Prop firm <span className="muted" style={{ fontWeight: 400 }}>(optional)</span></label>
+          <select className="select" value={firmSel} onChange={(e) => setF((x) => ({ ...x, firm: e.target.value }))}>
+            <option value="">None / other</option>
+            {PARTNERS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          {!account && <PartnerHint firm={firmSel} />}
+        </div>
         <div className="field"><label className="label">Phase</label><select className="select" value={f.phase} onChange={set('phase')}>{['Challenge', 'Verification', 'Funded', 'Personal'].map((x) => <option key={x}>{x}</option>)}</select></div>
         <div className="field"><label className="label">Market</label><select className="select" value={f.market} onChange={set('market')}>{['Futures', 'Forex', 'Stocks', 'Crypto', 'Options'].map((x) => <option key={x}>{x}</option>)}</select></div>
         <div className="field"><label className="label">Plan</label><input className="input" value={f.plan} onChange={set('plan')} /></div>
@@ -134,7 +145,7 @@ function AccountForm({ open, onClose, account }) {
       </div>
       <div className="modal-foot">
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn white" disabled={!f.name.trim() || dupe} onClick={() => { const g = cleanCost(f); const id = account ? account.id : f.name.trim(); if (account) updateAccount(account.id, g); else addAccount({ ...g, name: f.name.trim(), id }); saveRisk(id); toast(account ? 'Account updated' : 'Account added'); onClose(); }}>{account ? 'Save' : 'Add account'}</button>
+        <button className="btn white" disabled={!f.name.trim() || dupe} onClick={() => { const g = { ...cleanCost(f), firm: firmSel || undefined }; const id = account ? account.id : f.name.trim(); if (account) updateAccount(account.id, g); else addAccount({ ...g, name: f.name.trim(), id }); saveRisk(id); toast(account ? 'Account updated' : 'Account added'); onClose(); }}>{account ? 'Save' : 'Add account'}</button>
       </div>
     </Modal>
   );
@@ -391,6 +402,9 @@ export default function Accounts() {
   const [openId, setOpenId] = useState(null);
   const [del, setDel] = useState(null);
   const [tab, setTab] = useState('accounts');
+  // deals only appear as a tab once a firm has a code or link, and not when they're switched off
+  const deals = useDeals();
+  const shownTab = tab === 'deals' && !deals.live.length ? 'accounts' : tab;
   const [costFor, setCostFor] = useState(null);
   const list = state.accounts.filter((a) => (filter === 'All accounts' ? !(state.settings.hideBreached && a.status === 'Breached') : a.status === filter));
   const open = state.accounts.find((a) => a.id === openId);
@@ -398,9 +412,9 @@ export default function Accounts() {
     <div className="page">
       <div className="row between wrap gap12" style={{ marginBottom: 6 }}>
         <div className="page-title" style={{ marginBottom: 12 }}>Accounts</div>
-        <Seg value={tab} onChange={setTab} options={[{ value: 'accounts', label: 'Accounts' }, { value: 'stats', label: 'Costs & ROI' }]} />
+        <Seg value={shownTab} onChange={setTab} options={[{ value: 'accounts', label: 'Accounts' }, { value: 'stats', label: 'Costs & ROI' }, ...(deals.live.length ? [{ value: 'deals', label: 'Prop firm deals' }] : [])]} />
       </div>
-      {tab === 'stats' ? <AccountStats onCost={setCostFor} /> : <>
+      {shownTab === 'deals' ? <PartnerDeals /> : shownTab === 'stats' ? <AccountStats onCost={setCostFor} /> : <>
       <div className="toolbar">
         <Popover trigger={({ toggle }) => <button className="btn" onClick={toggle}><Funnel size={15} fill="currentColor" /> {filter}</button>}>
           {(close) => (

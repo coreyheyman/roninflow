@@ -97,6 +97,8 @@ function General({ onCurrency, onPlaybook }) {
       <div className="field">
         <label className="label">Features</label>
         <label className="row gap8" style={{ fontSize: 13.5 }}><Switch on={state.settings.riskEnabled !== false} onChange={(v) => setSetting('riskEnabled', v)} /> Risk tiers <span className="muted" style={{ fontSize: 12 }}>(Risk Management page, today’s risk in the sidebar and diary)</span></label>
+        <label className="row gap8" style={{ fontSize: 13.5, marginTop: 8 }}><Switch on={state.settings.partnerDeals !== false} onChange={(v) => setSetting('partnerDeals', v)} /> Prop firm deals <span className="muted" style={{ fontSize: 12 }}>(discount codes on Accounts → Prop firm deals, and one line when adding an account)</span></label>
+        <span className="muted" style={{ fontSize: 12, marginTop: 4 }}>These are the developer’s affiliate codes: using one earns a commission that helps keep RoninFlow maintained. Turn this off to hide them everywhere.</span>
         {state.trades.some((t) => t.demo) && <button className="btn sm" style={{ alignSelf: 'flex-start', marginTop: 8 }} onClick={() => { removeDemo(); toast('Demo data removed'); }}>Remove demo data</button>}
       </div>
       <div className="row gap8 wrap">

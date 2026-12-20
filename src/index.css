@@ -462,6 +462,9 @@ a.accent:hover { color: var(--primary-2); }
 
 /* ---------------- accounts ---------------- */
 .acct-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 523px)); gap: 20px; }
+/* Accounts → Prop firm deals */
+.deal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.linklike { background: none; border: 0; padding: 0; font: inherit; color: var(--fg); text-decoration: underline dotted; cursor: pointer; }
 .acct-card { background: var(--card); border: 1px solid var(--border-2); padding: 18px 20px 14px; cursor: pointer; }
 .acct-card:hover { border-color: var(--muted-2); }
 .acct-logo { width: 26px; height: 26px; display: grid; place-items: center; background: #0d2a22; color: var(--primary); border-radius: var(--r-sm); font-weight: 800; font-size: 13px; flex-shrink: 0; }
