@@ -18,7 +18,7 @@ export const PARTNERS = [
   { id: 'tradeify', name: 'Tradeify', match: ['tradeify'], site: 'https://tradeify.co', url: '', code: '', offer: '' },
   { id: 'alpha', name: 'Alpha Futures', match: ['alpha futures', 'alpha-futures', 'alphafutures'], site: 'https://alpha-futures.com', url: '', code: '', offer: '' },
   { id: 'tpt', name: 'Take Profit Trader', match: ['take profit trader', 'takeprofittrader', 'tpt'], site: 'https://takeprofittrader.com', url: '', code: '', offer: '' },
-  { id: 'fxify', name: 'FXIFY Futures', match: ['fxify'], site: 'https://fxifyfutures.com', url: '', code: '', offer: '' },
+  { id: 'fxify', name: 'FXIFY Futures', match: ['fxify'], site: 'https://fxifyfutures.com', url: 'https://trader.fxify.com/purchasechallenge?affiliateId=9112', code: 'FXIFY99POJ6', offer: '' },
   { id: 'topone', name: 'Top One Futures', match: ['top one futures', 'toponefutures', 'top one'], site: 'https://www.toponefutures.com', url: '', code: '', offer: '' },
   { id: 'aqua', name: 'AquaFutures', match: ['aquafutures', 'aqua futures'], site: 'https://aquafutures.io', url: '', code: '', offer: '' },
   { id: 'bulenox', name: 'Bulenox', match: ['bulenox'], site: 'https://bulenox.com', url: '', code: '', offer: '' },
