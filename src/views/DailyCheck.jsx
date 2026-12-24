@@ -4,13 +4,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowUp, ArrowDown, ChevronRight, Check, Minus, X, Hexagon, Info, RefreshCw, TriangleExclamationPoint as TriangleAlert } from 'lucide-react';
 import { useStore } from '../store/store';
 import { Seg } from '../components/ui';
-import { isoDay, fmtValue, fmtChange, seriesDef } from '../lib/fredSeries';
-import { useSeries } from '../lib/useSeries';
+import { isoDay, fmtValue, fmtChange, seriesDef, freqOf, rawIds, FREQ_LABEL } from '../lib/fredSeries';
+import { useSeries, seriesAt } from '../lib/useSeries';
+import { keptSince } from '../lib/vintage';
+import { metaOf, overdue } from '../lib/seriesMeta';
+import { homeInstant } from '../lib/lookBack';
+import { IS_VIEWER } from '../lib/shareMode';
 import { useMacro, countdown, FLAGS } from '../lib/macro';
-import { FORCE_IDS, CONFIRM_ALL_IDS, readRegime, confirmRead, confirmAssetRead, conditions, regimeHistory, hotCold, hotEffect, assetPlaybook, pushStrength, ASSETS as MARKETS, REGIMES, MIXED } from '../lib/regime';
+import { FORCE_IDS, CONFIRM_ALL_IDS, readRegime, snapshotOf, snapshotDrift, confirmRead, confirmAssetRead, conditions, regimeHistory, hotCold, hotEffect, assetPlaybook, pushStrength, ASSETS as MARKETS, REGIMES, MIXED } from '../lib/regime';
 import { wallClock, fmtTime12, MONTHS } from '../lib/stats';
 
-const FROM = isoDay(Date.now() - 2.2 * 366 * 86400000);
+const FROM = isoDay(Date.now() - 4 * 366 * 86400000);
+const ALL = [...new Set([...FORCE_IDS, ...CONFIRM_ALL_IDS])];
 const ASSETS = [{ value: 'general', label: 'General' }, { value: 'stocks', label: 'Stocks' }, { value: 'gold', label: 'Gold' }, { value: 'dollar', label: 'Dollar' }, { value: 'oil', label: 'Oil' }];
 const AXES = ['growth', 'inflation', 'stress', 'policy', 'liquidity']; // clockwise from the top
 const AXIS_LABEL = { growth: 'GROWTH', inflation: 'INFL', stress: 'STRESS', policy: 'POLICY', liquidity: 'LIQ' };
@@ -61,22 +66,24 @@ function Playbook({ ifs, then, ends }) {
   );
 }
 
-function ForcesTab({ read, history, asset, play }) {
+function ForcesTab({ read, history, asset, play, series, now }) {
   return (
     <>
       <div className="card dc-table-card">
         <div className="dc-card-head"><div><b>The five forces</b><p className="muted">Which forces are pushing, and in which direction?</p></div></div>
         <div className="tbl-wrap">
           <table className="tbl dc-tbl">
-            <thead><tr><th>Force</th><th className="r">Today</th><th className="r">Week</th><th>Position in 1Y range</th><th className="r">Direction</th><th className="r">State</th>{play && <th className="r">For {MARKETS[asset].name}</th>}</tr></thead>
+            <thead><tr><th>Force</th><th className="r">Latest</th><th className="r" title="A week for daily and weekly figures. Monthly ones: against the print before">Change</th><th>Position in 1Y range</th><th className="r">Direction</th><th className="r">State</th>{play && <th className="r">For {MARKETS[asset].name}</th>}</tr></thead>
             <tbody>
               {read.forces.map((f) => {
-                const def = seriesDef(f.id);
+                const def = seriesDef(f.id), fq = freqOf(series[f.id]?.obs);
+                if (!f.now) return <tr key={f.key}><td><div className="col"><b>{f.label}</b><small className="muted">{f.desc}</small></div></td><td className="r warn" colSpan={play ? 6 : 5}>No figure{series[f.id]?.error ? `: ${series[f.id].error}` : ' yet'}. Left out of the read.</td></tr>;
+                const late = overdue(f.id, f.now.date, fq, now);
                 return (
                   <tr key={f.key}>
-                    <td><div className="col"><b>{f.label}</b><small className="muted">{f.desc}</small></div></td>
+                    <td><div className="col"><b>{f.label}</b><small className="muted">{f.desc}</small><small className={late ? 'warn' : 'muted'} title={metaOf(f.id)?.revised}>{FREQ_LABEL[fq]} figure for {fq === 'm' ? fmtDay(f.now.date).replace(/ \d+,/, '') : fmtDay(f.now.date)}{late ? ', later than usual for a new one' : ''}</small></div></td>
                     <td className="r"><b>{fmtValue(def, f.now.v)}</b></td>
-                    <td className="r">{fmtChange(def, f.now.week)}</td>
+                    <td className="r">{fmtChange(def, f.now.week)}<div className="muted" style={{ fontSize: 11 }}>{fq === 'd' || fq === 'w' ? '1 week' : 'vs prior print'}</div></td>
                     <td><span className="dc-range"><i style={{ left: `${f.now.pos * 100}%` }} /></span></td>
                     <td className="r"><span className={`dc-dir ${DIR_CLS[f.now.dir]}`}>{f.now.dir}</span></td>
                     <td className="r"><span className={`dc-state s-${f.now.state.replace(/ /g, '-').toLowerCase()}`}>{f.now.state}</span></td>
@@ -92,7 +99,7 @@ function ForcesTab({ read, history, asset, play }) {
         <div className="card card-pad dc-hist">
           <b>Regime, week by week</b>
           <div className="dc-hist-row">
-            {history.map((h) => <span key={h.date} className={`dc-hist-cell tone-${h.regime.tone}`} title={`${fmtDay(h.date)}: ${h.regime.name} (${h.aligned}/5)`}><i />{h.regime.name.split(' ')[0]}<small>{fmtDay(h.date).replace(/, \d+$/, '')}</small></span>)}
+            {history.map((h) => <span key={h.date} className={`dc-hist-cell tone-${h.regime.tone}`} title={`${fmtDay(h.date)}: ${h.regime.name} (${h.aligned} forces)`}><i />{h.regime.name.split(' ')[0]}<small>{fmtDay(h.date).replace(/, \d+$/, '')}</small></span>)}
           </div>
         </div>
       )}
@@ -197,11 +204,46 @@ function TriggerTab({ asset }) {
   );
 }
 
+/** Look at an earlier day, keep today's read with a note, and reopen the ones kept. */
+function LookBack({ read, day, onDay, exact, snap }) {
+  const { state, setSetting } = useStore();
+  const [note, setNote] = useState(null);
+  const [list, setList] = useState(false);
+  const snaps = state.settings.macroSnaps || [];
+  const save = () => { setSetting('macroSnaps', (c) => [...(c || []), snapshotOf(read, note)].slice(-300)); setNote(null); };
+  const drift = snap ? snapshotDrift(snap, read) : [];
+  const show = (id, x) => (x ? `${fmtValue(seriesDef(id), x.v)} (${x.dir.toLowerCase()}, ${fmtDay(x.date)})` : 'nothing');
+  return (
+    <div className="card card-pad dc-back">
+      <div className="row gap8 wrap">
+        <label className="row gap6"><span className="muted">Read as of</span><input className="input" type="date" value={day || ''} max={wallClock(new Date()).slice(0, 10)} onChange={(e) => onDay(e.target.value || null)} /></label>
+        {day && <button className="btn sm" onClick={() => onDay(null)}>Back to today</button>}
+        <span className="grow" />
+        {snaps.length > 0 && <button className="btn sm" onClick={() => setList((x) => !x)}>Saved reads ({snaps.length})</button>}
+        {!day && !IS_VIEWER && note == null && <button className="btn sm" onClick={() => setNote('')}>Save today’s read</button>}
+      </div>
+      {note != null && <div className="col gap8" style={{ marginTop: 10 }}><textarea className="textarea" autoFocus style={{ minHeight: 64 }} placeholder="What do you expect, and what would change your mind? (optional)" value={note} onChange={(e) => setNote(e.target.value)} /><div className="row gap6"><button className="btn sm primary" onClick={save}>Save</button><button className="btn sm" onClick={() => setNote(null)}>Cancel</button></div></div>}
+      {list && <div style={{ marginTop: 8 }}>{[...snaps].reverse().map((x) => <div key={x.id} className="rec-line"><button className="btn xs" onClick={() => onDay(wallClock(x.at).slice(0, 10), x.id)}>Open</button><span className="muted">{fmtDay(wallClock(x.at).slice(0, 10))}</span><b>{x.name}</b><span className="muted">{x.aligned}/{x.of}</span><span className="grow truncate" title={x.note}>{x.note}</span>{!IS_VIEWER && <button className="icon-btn" title="Delete this saved read" onClick={() => setSetting('macroSnaps', (c) => (c || []).filter((y) => y.id !== x.id))}><X size={13} /></button>}</div>)}</div>}
+      {day && <p className="muted" style={{ margin: '10px 0 0', fontSize: 13 }}>Only figures that were out by the end of {fmtDay(day)}. {exact ? 'Values are the ones this journal had saved then.' : 'This journal wasn’t keeping originals yet on that day, so release dates are each source’s usual delay and later corrections can’t be undone.'}</p>}
+      {snap && <div className="dc-snap"><b>Saved {fmtDay(wallClock(snap.at).slice(0, 10))}, {fmtTime12(wallClock(snap.at))}: {snap.name}, {snap.aligned} of {snap.of} forces</b>{snap.note && <p>{snap.note}</p>}
+        {drift.length ? <div className="muted">Different when rebuilt now: {drift.map((d) => `${d.label} was ${show(d.id, d.from)}, now ${show(d.id, d.to)}`).join('; ')}.</div> : <div className="muted">Rebuilt now, every figure is the same.</div>}</div>}
+    </div>
+  );
+}
+
 export default function DailyCheck() {
   const { state, setSetting } = useStore();
-  const { series, loading, error, refreshing, reload } = useSeries([...FORCE_IDS, ...CONFIRM_ALL_IDS], FROM);
-  const read = useMemo(() => readRegime(series), [series]);
-  const history = useMemo(() => regimeHistory(series, 12), [series]);
+  const { series: live, got, loading, error, refreshing, reload } = useSeries(ALL, FROM, { history: true });
+  const [day, setDay] = useState(null); // an earlier day to read the page as of
+  const [snapId, setSnapId] = useState(null);
+  const snap = snapId && (state.settings.macroSnaps || []).find((x) => x.id === snapId);
+  const pickDay = (d, id = null) => { setDay(d); setSnapId(id); };
+  const moment = snap ? Date.parse(snap.at) : day ? homeInstant(`${day}T23:59`) : null;
+  const series = useMemo(() => (moment ? seriesAt(ALL, got, moment) : live), [moment, got, live]);
+  const end = moment || Date.now();
+  const read = useMemo(() => readRegime(series, seriesAt(FORCE_IDS, got, end - 7 * 86400000)), [series, got]); // eslint-disable-line react-hooks/exhaustive-deps
+  const history = useMemo(() => regimeHistory(series, 12, (d) => seriesAt(FORCE_IDS, got, Math.min(end, Date.parse(`${d}T23:59:59Z`)))), [series, got]); // eslint-disable-line react-hooks/exhaustive-deps
+  const exact = moment ? rawIds(FORCE_IDS).every((id) => keptSince(got[id]?.v, moment)) : true;
   const asset = MARKETS[state.settings.dcAsset] ? state.settings.dcAsset : 'general';
   const setAsset = (v) => setSetting('dcAsset', v);
   const [tab, setTab] = useState('regime');
@@ -210,7 +252,8 @@ export default function DailyCheck() {
       <div className="page dc-page">
         <h1 className="page-title macro-title">Daily Check</h1>
         {error && <div className="ec-warn"><TriangleAlert size={15} /> {error}</div>}
-        <div className="ec-empty">{loading || refreshing ? 'Reading the five forces from FRED… (the first time takes a few seconds)' : 'Not enough data yet to read the regime — try again in a minute.'}</div>
+        {day && <button className="btn sm" style={{ marginBottom: 12 }} onClick={() => pickDay(null)}>Back to today</button>}
+        <div className="ec-empty">{loading || refreshing ? 'Reading the five forces from FRED… (the first time takes a few seconds)' : day ? 'Not enough figures had been released by then to read the regime.' : 'At least three of the five forces need a figure. Try again in a minute.'}</div>
       </div>
     );
   }
@@ -221,13 +264,14 @@ export default function DailyCheck() {
   const playLast = mk ? assetPlaybook(asset, read.lastWeek.dirs) : null;
   const tone = play ? BIAS_TONE[play.bias] : g.tone;
   // General: each force's place in its 1-year range · a market: how hard each force pushes that market (middle ring = no effect)
-  const pos = (k) => AXES.map((a) => { const f = read.forces.find((x) => x.key === a); return play ? pushStrength(asset, a, f[k]) : f[k].pos; });
+  const pos = (k) => AXES.map((a) => { const f = read.forces.find((x) => x.key === a); return !f[k] ? (play ? 0.5 : 0) : play ? pushStrength(asset, a, f[k]) : f[k].pos; });
   const book = play ? play : { ifs: conditions(g, read.today.dirs), then: g.then, ends: g.ends };
   return (
     <div className={`page dc-page tone-${tone}`}>
+      <LookBack read={read} day={day} onDay={pickDay} exact={exact} snap={snap} />
       <div className="dc-hero">
         <div className="dc-hero-l">
-          <span className="dc-eyebrow">{play ? `${mk.label} · today’s read` : 'Today’s regime'}</span>
+          <span className="dc-eyebrow">{play ? `${mk.label} · ${day ? fmtDay(day) : 'today’s read'}` : day ? `Regime on ${fmtDay(day)}` : 'Today’s regime'}</span>
           {play ? (
             <>
               <h1 className="dc-name dc-bias-name">{biasLabel(play)}</h1>
@@ -244,7 +288,7 @@ export default function DailyCheck() {
               ? play.bias === 'neutral'
                 ? <span className="dc-aligned" title={`Forces pushing ${mk.name} up / down`}>For / against {mk.name}:&nbsp;<b>{Object.values(play.push).filter((v) => v > 0).length}</b>&nbsp;/&nbsp;<b>{Object.values(play.push).filter((v) => v < 0).length}</b></span>
                 : <span className="dc-aligned" title={`How many of the five forces push ${mk.name} the way of today’s read`}>Forces {play.bias === 'bearish' ? 'against' : 'behind'} {mk.name}:&nbsp;<b>{play.support}</b>/5</span>
-              : <span className="dc-aligned" title="How many of the five forces are doing what this regime usually looks like">Forces aligned:&nbsp;<b>{read.today.aligned}</b>/5</span>}
+              : <span className="dc-aligned" title="How many of the five forces are doing what this regime usually looks like">Forces aligned:&nbsp;<b>{read.today.aligned}</b>/{read.of}</span>}
             {play ? (playLast.bias !== play.bias && <span className="dc-was muted">Last week: {biasLabel(playLast)}</span>) : last.id !== g.id && <span className="dc-was muted">Last week: {last.name}</span>}
             {play && <span className={`dc-regime-tag tone-${g.tone}`}>{g.name}</span>}
           </div>
@@ -261,7 +305,7 @@ export default function DailyCheck() {
         <div className="dc-hero-r">
           <span className="dc-eyebrow center">{play ? `What each force does to ${mk.name}` : 'Regime details'}</span>
           {read.forces.map((f) => (
-            play ? (
+            !f.now ? <div key={f.key} className="dc-detail"><i className="flat" /><span>{f.label}</span><b className="warn">no figure</b></div> : play ? (
               <div key={f.key} className="dc-detail" title={`${f.label} ${f.now.dir.toLowerCase()} — ${pushLabel(play.push[f.key], f.now.dir)} for ${mk.name}`}>
                 <i className={PUSH[play.push[f.key]][1] === 'flat' ? 'flat' : PUSH[play.push[f.key]][1] === 'pos' ? 'up' : 'down'} /><span>{f.label} <small className="muted">{f.now.dir.toLowerCase()}</small></span>
                 <b className={`dc-push ${PUSH[play.push[f.key]][1]}`}>{pushLabel(play.push[f.key], f.now.dir)}</b>
@@ -270,6 +314,7 @@ export default function DailyCheck() {
               <div key={f.key} className="dc-detail"><i className={DIR_CLS[f.now.dir]} /><span>{f.label}</span><b className={`dc-dir ${DIR_CLS[f.now.dir]}`}>{f.now.dir}</b></div>
             )
           ))}
+          {read.missing.length > 0 && <span className="warn" style={{ fontSize: 12.5 }}>Read from {read.of} of 5 forces.</span>}
           <span className="muted dc-asof">Data to {fmtDay(read.asOf)} <button className="icon-btn" onClick={reload} title="Reload"><RefreshCw size={13} className={refreshing ? 'spin' : ''} /></button></span>
         </div>
       </div>
@@ -280,13 +325,13 @@ export default function DailyCheck() {
       <div className="dc-tabs">
         {[['regime', 'Regime'], ['confirm', 'Confirmation'], ['trigger', 'Trigger']].map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
       </div>
-      {tab === 'regime' && <ForcesTab read={read} history={history} asset={asset} play={play} />}
+      {tab === 'regime' && <ForcesTab read={read} history={history} asset={asset} play={play} series={series} now={end} />}
       {tab === 'confirm' && <ConfirmTab series={series} regime={g} asset={asset} play={play} />}
-      {tab === 'trigger' && <TriggerTab asset={asset} />}
+      {tab === 'trigger' && (day ? <div className="ec-empty">This tab shows the current week. Go back to today, or see that week in the <a href="#/macro/calendar">Economic Calendar</a>.</div> : <TriggerTab asset={asset} />)}
 
       <details className="dc-how card card-pad">
         <summary>How the regime is read</summary>
-        <p>Each force’s direction compares today with about a month ago (monthly data: with the average of the three prints before), measured against its own 1-year range — a move of more than a tenth of that range counts as up or down. The regime is the pattern the directions fit best: {[...REGIMES, MIXED].map((r) => r.name).join(', ')}. “Forces aligned” counts how many of the five forces match that pattern.</p>
+        <p>Each force’s direction compares today with about a month ago (monthly data: with the average of the three prints before), measured against its own 1-year range — a move of more than a tenth of that range counts as up or down. The regime is the pattern the directions fit best: {[...REGIMES, MIXED].map((r) => r.name).join(', ')}. “Forces aligned” counts how many of the five forces match that pattern. Last week and the weekly history use only figures that were already out at the time.</p>
         <p>For a market, each force that is moving counts +1 if it usually helps that market and −1 if it hurts it: stocks like growth and liquidity and dislike inflation, tightening and stress; gold likes inflation, liquidity and stress and dislikes tightening; the dollar likes growth, inflation, tightening and stress; oil likes growth, inflation and liquidity. +2 or more reads bullish, −2 or less bearish.</p>
         <p className="muted">Sources: FRED® — Chicago Fed National Activity Index, producer prices, the Fed’s balance sheet, reverse repo and Treasury account, the Fed funds target and ICE BofA high-yield spreads. A rules-based read of public data, not financial advice.</p>
       </details>

@@ -4,7 +4,7 @@
 import { chat } from './ai';
 import {
   summarize, groupByDay, sortByEntry, holdSeconds, fmtHold, fmtMoney, fmtDate, fmtTime12, toDate, WEEKDAYS, pfText, mostTraded, equityCurve, MONTHS_LONG, money0,
-  periodMetrics, keyOf,
+  periodMetrics, keyOf, closeDay, closedAt, sortByClose,
 } from './stats';
 import { periodOf, shiftPeriod, inPeriod, commitmentField, reviewPrompts } from './reviews';
 import { playbookOf } from './playbook';
@@ -98,7 +98,7 @@ export function buildContext(state, trades) {
     totals: { trades: s.count, net: s.net, winRate: +s.winRate.toFixed(1), profitFactor: s.profitFactor === Infinity ? 'inf' : +s.profitFactor.toFixed(2), avgWin: +s.avgWin.toFixed(2), avgLoss: +s.avgLoss.toFixed(2), holdWinSec: Math.round(s.holdWin), holdLossSec: Math.round(s.holdLoss), maxDrawdown: +dd.maxDd.toFixed(2), currentDrawdown: +dd.current.toFixed(2) },
     sessions: days.slice(0, 30).map((d) => ({ date: d.date, weekday: WEEKDAYS[toDate(d.date).getDay()], net: r2(d.net), trades: d.count, winRate: Math.round(d.winRate), pf: pfText(d.profitFactor), score: d.score, ...diaryPsych(state.diary[d.date]), notes: state.diary[d.date]?.notes?.replace(/<[^>]+>/g, ' ').slice(0, 300) || undefined })),
     bySymbol: byKey(trades, (t) => t.symbol).map((x) => ({ symbol: x.key, trades: x.count, net: +x.net.toFixed(2), winRate: Math.round(x.winRate) })),
-    byWeekday: byKey(trades, (t) => toDate(t.entry).getDay(), (k) => WEEKDAYS[k]).map((x) => ({ day: x.label, net: +x.net.toFixed(2), trades: x.count })),
+    byWeekday: byKey(trades, (t) => toDate(closeDay(t)).getDay(), (k) => WEEKDAYS[k]).map((x) => ({ day: x.label, net: +x.net.toFixed(2), trades: x.count })),
     byHour: byKey(trades, (t) => toDate(t.entry).getHours()).map((x) => ({ hour: x.key, net: +x.net.toFixed(2), trades: x.count })),
     byDirection: byKey(trades, (t) => t.direction).map((x) => ({ side: x.key, net: +x.net.toFixed(2), trades: x.count, winRate: Math.round(x.winRate) })),
     strategies: state.strategies.map((st) => ({ name: st.name, ...(() => { const l = trades.filter((t) => t.strategyId === st.id); const q = summarize(l); return { trades: q.count, net: q.net, winRate: Math.round(q.winRate) }; })() })),
@@ -167,7 +167,7 @@ export function localAnswer(q, state, trades) {
     ].join('\n');
   }
   if (has('day of the week', 'weekday', 'best day')) {
-    const g = byKey(trades, (x) => toDate(x.entry).getDay(), (k) => WEEKDAYS[k]);
+    const g = byKey(trades, (x) => toDate(closeDay(x)).getDay(), (k) => WEEKDAYS[k]);
     return [
       `By weekday (${s.count} trades):`,
       ...g.map((x) => `- **${x.label}**: ${m(x.net)} over ${x.count} trades, ${Math.round(x.winRate)}% win rate`),
@@ -206,7 +206,7 @@ export function localAnswer(q, state, trades) {
   if (has('month')) {
     const latest = toDate(days[0].date);
     const key = days[0].date.slice(0, 7);
-    const mt = trades.filter((x) => x.entry.startsWith(key));
+    const mt = trades.filter((x) => closeDay(x).startsWith(key));
     const q = summarize(mt);
     const md = groupByDay(mt);
     return [
@@ -276,7 +276,7 @@ const bucket = (v, edges, labels) => { for (let i = 0; i < edges.length; i++) if
 function patternPack(state, trades) {
   const asc = sortByEntry(trades, 'asc');
   const byDay = {};
-  for (const t of asc) (byDay[t.entry.slice(0, 10)] ||= []).push(t);
+  for (const t of asc) (byDay[closeDay(t)] ||= []).push(t);
   const seq = [], afterLoss = [], afterWin = [], dayCount = [];
   for (const list of Object.values(byDay)) {
     list.forEach((t, i) => {
@@ -303,7 +303,7 @@ function patternPack(state, trades) {
     bySide: groupBrief(trades, (t) => t.direction),
     bySymbol: groupBrief(trades, (t) => t.symbol),
     byHour: groupBrief(trades, (t) => `${String(toDate(t.entry).getHours()).padStart(2, '0')}:00`).sort((a, b) => a.key.localeCompare(b.key)),
-    byWeekday: groupBrief(trades, (t) => WEEKDAYS[toDate(t.entry).getDay()], WEEKDAYS),
+    byWeekday: groupBrief(trades, (t) => WEEKDAYS[toDate(closeDay(t)).getDay()], WEEKDAYS),
     byStrategy: groupBrief(trades, stratName),
     byTag: (() => { const g = {}; for (const t of trades) for (const tag of t.tags || []) (g[tag] ||= []).push(t); return Object.entries(g).map(([k, l]) => ({ tag: k, ...brief(l) })).sort((a, b) => b.trades - a.trades).slice(0, 15); })(),
     byContracts: groupBrief(trades, (t) => `${t.qty} contract${t.qty === 1 ? '' : 's'}`),
@@ -315,10 +315,10 @@ function patternPack(state, trades) {
 /** Running P&L: deepest drawdown with when it started and ended. */
 function drawdownInfo(trades) {
   let run = 0, peak = 0, peakAt = null, dd = 0, from = null, to = null;
-  for (const t of sortByEntry(trades, 'asc')) {
+  for (const t of sortByClose(trades)) {
     run += t.pnl;
-    if (run > peak) { peak = run; peakAt = t.entry; }
-    if (peak - run > dd) { dd = peak - run; from = peakAt; to = t.entry; }
+    if (run > peak) { peak = run; peakAt = closedAt(t); }
+    if (peak - run > dd) { dd = peak - run; from = peakAt; to = closedAt(t); }
   }
   return { maxDrawdown: r2(dd), from: from?.slice(0, 10) || 'start', to: to?.slice(0, 10) || null, endingPnl: r2(run) };
 }

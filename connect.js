@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fillsToTrades, rootSymbol, POINT_VALUES } from './src/lib/pairing.js';
+import { fillsToTrades, fillGaps, rootSymbol, POINT_VALUES } from './src/lib/pairing.js';
 import { API_DEFS as BASE_DEFS, createDropWatcher, newDeviceId } from './connect-apis.js';
 import { MARKET_DEFS } from './connect-markets.js';
 
@@ -92,13 +92,54 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
     return s;
   };
 
+  const plain = (list, account, contract) => list.map((f, row) => ({
+    row, id: f.id, account, contract, root: f.root, time: f.time, side: f.side, qty: f.qty, price: f.price, commission: f.commission, spot: f.spot, closes: f.closes,
+  }));
+  /** Markets whose fills don't add up to whole trades. A position that simply looks open is left out. */
+  function gaps() {
+    const by = new Map();
+    for (const f of Object.values(db.fills)) { if (!by.has(f.group)) by.set(f.group, []); by.get(f.group).push(f); }
+    const out = [];
+    for (const [key, list] of by) {
+      const source = key.slice(0, key.indexOf('|')), { account, contract } = list[0], set = db.openings?.[key];
+      const found = fillGaps(plain(list, account, contract), { [`${account}|${contract}`]: set?.list || [] })
+        .filter((g) => (g.kind === 'cut' || g.likely) && !(set?.fine || []).includes(`${g.kind}|${g.first}`));
+      for (const g of found) out.push({ ...g, source });
+      if (set?.list?.length) out.push({ kind: 'set', source, account, contract, root: list[0].root, list: set.list });
+    }
+    return out;
+  }
+  /** Your answer for one of those: what was open before, "that's right as it is", or undo your answer. */
+  function setOpening(b) {
+    const account = String(b.account || ''), contract = String(b.contract || ''), source = String(b.source || ''), key = `${source}|${account}|${contract}`;
+    const list = Object.values(db.fills).filter((f) => f.group === key);
+    if (!list.length) throw new Error('No fills from this market.');
+    const set = { list: [], fine: [], ...(db.openings?.[key] || {}) };
+    if (b.clear) set.list = [];
+    else {
+      const g = gaps().find((x) => x.source === source && x.account === account && x.contract === contract && x.kind === b.kind && x.first === b.first);
+      if (!g) throw new Error('These fills have changed since. Look again.');
+      if (b.fine) set.fine = [...set.fine, `${g.kind}|${g.first}`];
+      else {
+        const price = num(b.price), time = b.time ? utcIso(b.time) : null;
+        if (b.time && !time) throw new Error('Enter the time again.');
+        if (time && time >= g.first) throw new Error('The opening has to be before the fill that closed it.');
+        if (g.kind === 'cut' && !(price > 0)) throw new Error('Enter the opening price.');
+        const after = list.some((f) => time && f.time >= time && f.time < g.first);
+        if (after) throw new Error('You have other fills in this market between that time and the close. Check the time.');
+        set.list = [...set.list, { qty: g.kind === 'cut' ? -g.side * g.qty : -g.qty, ...(price > 0 ? { price, time: time || g.first } : {}) }];
+      }
+    }
+    (db.openings ||= {})[key] = set;
+    repair(source, account, contract);
+    flush();
+  }
+
   /** Re-pair every stored fill for one source + account + contract into trades (stable ids). */
   function repair(source, account, contract) {
     const key = `${source}|${account}|${contract}`;
     const list = Object.values(db.fills).filter((f) => f.group === key);
-    const { trades, open } = fillsToTrades(list.map((f, row) => ({
-      row, id: f.id, account, contract, root: f.root, time: f.time, side: f.side, qty: f.qty, price: f.price, commission: f.commission, spot: f.spot, closes: f.closes,
-    })));
+    const { trades, open } = fillsToTrades(plain(list, account, contract), { openings: { [`${account}|${contract}`]: db.openings?.[key]?.list || [] } });
     const seen = new Set();
     for (const t of trades) {
       const base = `${source}|${account}|${contract}|${t.entry}`;
@@ -148,7 +189,7 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
       const group = `${source}|${account}|${contract}`;
       const rec = { id, group, account, contract, root: rootSymbol(contract), time, side, qty: Math.abs(rawQty), price, commission: Math.abs(num(f.commission ?? f.fee ?? f.fees)) || 0, pointValue: num(f.pointValue ?? f.multiplier) || undefined, spot: f.spot === true || undefined, closes: num(f.closes) > 0 ? num(f.closes) : undefined };
       const prev = db.fills[id];
-      if (prev && prev.time === rec.time && prev.qty === rec.qty && prev.price === rec.price && prev.commission === rec.commission) { result.duplicates++; return; }
+      if (prev && prev.time === rec.time && prev.qty === rec.qty && prev.price === rec.price && prev.commission === rec.commission && prev.side === rec.side && prev.pointValue === rec.pointValue) { result.duplicates++; return; }
       db.fills[id] = rec;
       groups.add(`${account}\u0000${contract}`);
       result.fills++;
@@ -308,6 +349,8 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
           }
         }
       }
+      if (req.method === 'GET' && route === '/gaps') return send(res, 200, { gaps: gaps() });
+      if (req.method === 'POST' && route === '/gaps') { setOpening(await readBody(req)); return send(res, 200, { ok: true, gaps: gaps() }); }
       if (req.method === 'POST' && route === '/token') {
         db.token = crypto.randomBytes(24).toString('base64url');
         save();
@@ -318,6 +361,7 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
         if (!src) return send(res, 400, { error: 'source needed' });
         for (const [k, f] of Object.entries(db.fills)) if (f.group.startsWith(`${src}|`)) delete db.fills[k];
         for (const [k, t] of Object.entries(db.trades)) if (t.source === src) db.trades[k] = { id: k, source: src, removed: true, seq: ++db.seq };
+        for (const k of Object.keys(db.openings || {})) if (k.startsWith(`${src}|`)) delete db.openings[k];
         delete db.sources[src];
         save();
         return send(res, 200, { ok: true });

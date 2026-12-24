@@ -5,6 +5,7 @@ import { Modal, ModalHead, Money, useToast } from './ui';
 import { CONNECTORS } from '../lib/connectors';
 import { readFile, detect, convert, MODES, fingerprint, guessInitial, detectAtasWorkbook, convertAtas, standardOffset, toNumber } from '../lib/importers';
 import { fmtDate, fmtTime12, fmtMoney } from '../lib/stats';
+import { GapText, OpeningForm, openedBefore } from './FillGaps';
 import { ShotPicker } from './ShotUpload';
 import { planShots, planSummary, fileShots } from '../lib/shotImport';
 
@@ -26,6 +27,7 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
   const [shotDays, setShotDays] = useState(false); // daily screenshots: every one on its day's diary
   const [shotRun, setShotRun] = useState(null); // { done, total } while filing, after the trades are imported
   const afterImport = useRef(null);
+  const [openings, setOpenings] = useState({}); // positions already open before the file, by 'account|contract'
   const toast = useToast();
   const fileRef = useRef(null);
   const [drag, setDrag] = useState(false);
@@ -60,6 +62,7 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
       if (!t.length) throw new Error('The file is empty.');
       const atas = detectAtasWorkbook(t);
       setFile(f);
+      setOpenings({});
       setTables(t);
       if (atas) {
         setCfg({ table: atas.journal, headerRow: 0, mode: 'atas', map: { account: 0 } });
@@ -90,9 +93,9 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
     if (!cfg) return null;
     try {
       if (cfg.mode === 'atas') return convertAtas(tables, { tz, multipliers: mults });
-      return convert(rows, { ...cfg, dateOrder, tz, multipliers: mults, pnlIncludesFees: pnlIncl, feePerSide: fileHasFees ? 0 : feeSide });
+      return convert(rows, { ...cfg, dateOrder, tz, multipliers: mults, pnlIncludesFees: pnlIncl, feePerSide: fileHasFees ? 0 : feeSide, openings });
     } catch (e) { return { trades: [], open: [], errors: [], rowCount: 0, fatal: e.message }; }
-  }, [tables, rows, cfg, dateOrder, tz, mults, pnlIncl, feeSide, fileHasFees]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tables, rows, cfg, dateOrder, tz, mults, pnlIncl, feeSide, fileHasFees, openings]); // eslint-disable-line react-hooks/exhaustive-deps
   const atasInfo = useMemo(() => (tables ? detectAtasWorkbook(tables) : null), [tables]);
 
   // accounts in file
@@ -135,15 +138,17 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
         else toRemove.push(t);
       } else bump(existingCount, fp);
     }
-    const removeIds = toRemove.map((t) => t.id);
-    const out = [];
+    const removeIds = toRemove.map((t) => t.id), gone = new Set(removeIds);
+    const byFp = new Map();
+    for (const t of state.trades) if (!gone.has(t.id)) { const fp = fingerprint(t); byFp.set(fp, [...(byFp.get(fp) || []), t.id]); }
+    const out = [], matched = [];
     let dupes = 0;
     for (const trade of incoming) {
       const fp = fingerprint(trade);
-      if ((existingCount.get(fp) || 0) > 0) { existingCount.set(fp, existingCount.get(fp) - 1); dupes++; continue; }
+      if ((existingCount.get(fp) || 0) > 0) { existingCount.set(fp, existingCount.get(fp) - 1); dupes++; const id = byFp.get(fp)?.shift(); if (id) matched.push(id); continue; }
       out.push(trade);
     }
-    return { trades: out, dupes, removed: toRemove.length, removeIds };
+    return { trades: out, dupes, removed: toRemove.length, removeIds, matched, ranges: replaceRanges };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, replace, reviewed, fileAccounts, acctMap, state.trades]);
 
@@ -168,11 +173,13 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
       newAccounts,
       trades: plan.trades,
       removeIds: plan.removeIds,
-      note: { title: `Imported ${plan.trades.length} trades from ${file.name}`, body: `${used} account${used !== 1 ? 's' : ''} · net ${fmtMoney(net, { sign: true })}` },
+      matched: plan.matched,
+      ranges: plan.ranges,
+      note: { title: `Imported ${plan.trades.length} trade${plan.trades.length === 1 ? '' : 's'} from ${file.name}`, body: `${used} account${used !== 1 ? 's' : ''} · net ${fmtMoney(net, { sign: true })}` },
     });
     const where = reviewed ? 'journal/database' : 'journal/inbox';
     if (shotsOn && shotFiles.length) { afterImport.current = { where, count: plan.trades.length }; setShotRun({ done: 0, total: shotSum.trades + shotSum.days }); return; }
-    toast(plan.trades.length ? `Imported ${plan.trades.length} trades` : 'Journal already up to date');
+    toast(plan.trades.length ? `Imported ${plan.trades.length} trade${plan.trades.length === 1 ? '' : 's'}` : 'Journal already up to date');
     close();
     navigate(where);
   };
@@ -353,6 +360,24 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
             </div>
           )}
 
+          {result?.gaps?.length > 0 && (
+            <div className="panel col gap12" style={{ padding: 14, fontSize: 13.5 }}>
+              <div className="row gap8"><TriangleAlert size={15} style={{ color: 'var(--warn)' }} /> <span>{result.gaps.length} market{result.gaps.length > 1 ? 's don’t' : ' doesn’t'} end flat in this file. A position that is still open is left out until it closes.</span></div>
+              {result.gaps.map((g) => {
+                const key = `${g.account}|${g.contract}`, set = openings[key];
+                const put = (v) => setOpenings((o) => { const next = { ...o }; if (v) next[key] = [v]; else delete next[key]; return next; });
+                return (
+                  <div key={key} className="col gap8" style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+                    <div><b style={{ fontWeight: 600 }}>{g.contract}</b> <span className="muted">{g.account}</span></div>
+                    <div className="muted"><GapText g={g} /></div>
+                    {set ? <div className="row gap8"><span className="grow">Counted as already open before the first fill{set.price ? ` at ${set.price}` : ', so the trade that closed it is left out'}.</span><button className="btn xs" onClick={() => put(null)}>Undo</button></div>
+                      : <OpeningForm g={g} onSave={(v) => put({ qty: openedBefore(g), price: v.price, time: v.time ? `${v.time}:00` : undefined })} />}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           {fileAccounts.length > 0 && (
             <div className="tbl-wrap">
               <table className="tbl">
@@ -397,7 +422,7 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
                 {result.errors.length > 0 && <span>{result.errors.length} row{result.errors.length > 1 ? 's' : ''} skipped (missing data)</span>}
                 {result.orphans > 0 && <span title="Journal rows with an open time but no close time — ATAS excludes these from its statistics too">{result.orphans} unclosed journal rows ignored</span>}
                 {result.feeTotal > 0 && <span>Commissions matched {fmtMoney(result.feeMatched)} of {fmtMoney(result.feeTotal)}</span>}
-                {result.open.length > 0 && <span style={{ color: 'var(--warn)' }}>{result.open.length} open position{result.open.length > 1 ? 's' : ''} not imported yet</span>}
+                {result.open.length > 0 && !result.gaps?.length && <span style={{ color: 'var(--warn)' }}>{result.open.length} open position{result.open.length > 1 ? 's' : ''} not imported yet</span>}
               </div>
             </div>
           )}
@@ -425,7 +450,7 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
         {tables ? <button className="btn" onClick={reset}><ChevronLeft size={15} /> Back</button> : <span />}
         <div className="grow" />
         <button className="btn" onClick={close}>Cancel</button>
-        {tables && <button className="btn white" disabled={!!shotRun || ((!plan.trades.length && !plan.removed) && !(shotSum && shotSum.trades + shotSum.days)) || unknownRoots.some((r) => !mults[r])} onClick={doImport}>Import {plan.trades.length || ''} trades{shotSum && shotSum.trades + shotSum.days ? ` + ${shotSum.trades + shotSum.days} screenshots` : ''}</button>}
+        {tables && <button className="btn white" disabled={!!shotRun || ((!plan.trades.length && !plan.removed) && !(shotSum && shotSum.trades + shotSum.days)) || unknownRoots.some((r) => !mults[r])} onClick={doImport}>Import {plan.trades.length || ''} trade{plan.trades.length === 1 ? '' : 's'}{shotSum && shotSum.trades + shotSum.days ? ` + ${shotSum.trades + shotSum.days} screenshots` : ''}</button>}
       </div>
     </Modal>
   );

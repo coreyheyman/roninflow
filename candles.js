@@ -83,6 +83,7 @@ const validTz = (tz) => { try { new Intl.DateTimeFormat('en-US', { timeZone: tz 
 
 // ---------- Yahoo ----------
 async function yahoo(ysym, interval, from, to) {
+  if (process.env.RFX_EDITION === 'community') throw new Error('Delayed quotes unavailable in this edition.');
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ysym)}?interval=${interval}&period1=${from}&period2=${to}&includePrePost=true&events=`;
   const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
   const j = await r.json().catch(() => null);
@@ -1025,7 +1026,14 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
   try { tickCover = JSON.parse(fs.readFileSync(tickCoverFile, 'utf8')) || {}; } catch { /* first run */ }
   // hours saved before they had ended: what's there is served, and they're asked for again (once a minute while a
   // replay waits) until a copy arrives after the hour is over
-  const tickOpen = {}; // "src|root|hour" → when it was saved
+  // (kept with the rest, so an hour cut short when the app closed is still finished later)
+  const tickOpen = tickCover._open = tickCover._open || {}; // "src|root|hour" → when it was saved
+  // RoninFlowX hours known to hold every trade. Ones saved without that word may be a bar chart's worth of points
+  // (one every few seconds, from chart history): they're shown until the real ticks arrive, and asked for again.
+  const tickFull = tickCover._full = tickCover._full || {}; // "src|root|hour" → 1
+  const tickNone = tickCover._none = tickCover._none || {}; // "root|hour" → when RoninFlowX's data feed said it has none
+  const NONE_FOR = 7 * 86400e3;
+  const tickMiss = {}; // "root|hour" → { at, why }: could not be loaded just now
   const saveTickCover = () => { try { fs.mkdirSync(dataDir, { recursive: true }); fs.writeFileSync(tickCoverFile, JSON.stringify(tickCover)); } catch { /* best effort */ } };
   // RoninFlowX before 2.4.1 answered for hours from before its engine last started with no ticks, and those were saved
   // as complete, so a replay showed nothing and never asked again. Once: forget those, so they're asked for again.
@@ -1036,18 +1044,45 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
   }
   const tickWant = {}; // "ROOT|hour" → { root, h, at, asked } — hours a replay is waiting for from ATAS
   const hoursIn = (from, to) => { const out = []; for (let h = from - (from % HOUR); h < to; h += HOUR) out.push(h); return out; };
+  const isThin = (cov, h) => cov.src === 'roninflowx' && !tickFull[`${cov.src}|${cov.root}|${h}`];
   const coveredBy = (root, h) => {
-    for (const r of [root, TWIN[root]].filter(Boolean)) for (const [k, hours] of Object.entries(tickCover)) if (k.endsWith(`|${r}`) && hours[h] != null) return { src: k.split('|')[0], root: r };
-    return null;
+    let thin = null;
+    for (const r of [root, TWIN[root]].filter(Boolean)) for (const [k, hours] of Object.entries(tickCover)) if (k.endsWith(`|${r}`) && hours[h] != null) {
+      const cov = { src: k.split('|')[0], root: r };
+      if (!isThin(cov, h)) return cov;
+      thin = thin || { ...cov, thin: true };
+    }
+    return thin;
   };
+  const noneAt = (root, h) => Date.now() - (tickNone[`${root}|${h}`] || 0) < NONE_FOR;
+  /** RoninFlowX could not send an hour. `final`: its data feed has nothing for it, so it's left alone for a week. */
+  function tickMissing({ symbol, from, to, final, why }) {
+    const root = rootOf(symbol);
+    from = Math.floor(Number(from)); to = Math.floor(Number(to));
+    if (!root || !(to > from) || to - from > 6 * HOUR) return;
+    for (const h of hoursIn(from, to)) {
+      const k = `${root}|${h}`;
+      tickMiss[k] = { at: Date.now(), why: String(why || '').slice(0, 200) };
+      if (final) { tickNone[k] = Date.now(); delete tickWant[k]; } else autoLast.roninflowx = Date.now() + 59e3; // not connected yet: no hurry
+      const a = autoAsked[`roninflowx|${k}`];
+      if (a) a.n = Math.min(a.n, 2);
+    }
+    if (final) saveTickCover();
+  }
+  const partBuf = new Map(); // parts of an hour still arriving: what's saved is only replaced once all of it is here
   /** Store ticks a platform sent for [from, to) (unix s). part 0 replaces those hours; `last` marks them covered. */
-  function storeTicks({ source, symbol, from, to, part = 0, last = true, ticks = [] }) {
+  function storeTicks({ source, symbol, from, to, part = 0, last = true, ticks = [], full = false, open = false }) {
     const src = srcId(source), root = rootOf(symbol);
     from = Math.floor(Number(from)); to = Math.floor(Number(to));
     if (!root || !Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > 6 * HOUR) return 0;
     const hours = hoursIn(from, to);
-    if (Number(part) === 0) for (const h of hours) dropTicks(tickFile(src, root, h));
-    const byHour = new Map();
+    const bk = `${src}|${root}|${from}`;
+    for (const [k, b] of partBuf) if (Date.now() - b.at > 10 * 60e3) partBuf.delete(k);
+    if (Number(part) === 0) partBuf.set(bk, { at: Date.now(), next: 0, n: 0, byHour: new Map() });
+    const buf = partBuf.get(bk);
+    if (!buf || buf.next !== Number(part)) { partBuf.delete(bk); return -1; } // the start got lost (a restart): it's sent again
+    buf.next++; buf.at = Date.now();
+    const byHour = buf.byHour;
     for (const t of Array.isArray(ticks) ? ticks : []) {
       const ms = Number(t?.[0]), px = Number(t?.[1]);
       if (!Number.isFinite(ms) || !Number.isFinite(px)) continue;
@@ -1055,25 +1090,21 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
       if (h < hours[0] || h > hours[hours.length - 1]) continue;
       if (!byHour.has(h)) byHour.set(h, []);
       byHour.get(h).push([ms, px, Number(t[2]) || 0, Math.sign(Number(t[3]) || 0)]);
+      buf.n++;
     }
-    let n = 0;
-    for (const [h, list] of byHour) {
-      const f = tickFile(src, root, h);
-      // parts arrive plain and are compressed once, with the last part (re-compressing every part is slow)
-      const old = readCache(plainOf(f)) || (() => { try { return JSON.parse(zlib.gunzipSync(fs.readFileSync(f)).toString('utf8')); } catch { return []; } })();
-      const all = old.concat(list).sort((a, b) => a[0] - b[0]);
-      if (last) { writeTicks(f, all); try { fs.rmSync(plainOf(f), { force: true }); } catch { /* */ } } else { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(plainOf(f), JSON.stringify(all)); try { fs.rmSync(f, { force: true }); } catch { /* */ } }
-      n += list.length;
-    }
+    const n = buf.n;
     if (last) {
-      for (const h of hours) { const f = tickFile(src, root, h); if (!byHour.has(h) && fs.existsSync(plainOf(f))) readTicks(f); }
+      partBuf.delete(bk);
+      for (const h of hours) { const f = tickFile(src, root, h); dropTicks(f); if (byHour.has(h)) writeTicks(f, byHour.get(h).sort((x, y) => x[0] - y[0])); }
       const k = `${src}|${root}`;
       tickCover[k] = tickCover[k] || {};
       const nowS = Date.now() / 1000;
       for (const h of hours) {
-        tickCover[k][h] = (readTicks(tickFile(src, root, h)) || []).length;
+        tickCover[k][h] = byHour.get(h)?.length || 0;
+        if (full) tickFull[`${k}|${h}`] = 1; else delete tickFull[`${k}|${h}`];
+        delete tickNone[`${root}|${h}`]; delete tickMiss[`${root}|${h}`];
         delete tickWant[`${root}|${h}`]; if (TWIN[root]) delete tickWant[`${TWIN[root]}|${h}`];
-        if (h + HOUR > nowS) tickOpen[`${k}|${h}`] = Date.now(); else delete tickOpen[`${k}|${h}`];
+        if (open || h + HOUR > nowS) tickOpen[`${k}|${h}`] = Date.now(); else delete tickOpen[`${k}|${h}`];
       }
       saveTickCover();
     }
@@ -1098,11 +1129,17 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
     // other add-ons that can send ticks: they ask for the list (web) or keep a .tickcap file fresh (MetaTrader, Sierra Chart)
     const tickAddons = cfg.addon !== false ? tickCapable().filter((src) => (!pick || pick === src) && contractOn(src, root, new Date(from * 1000).toISOString().slice(0, 10))) : [];
     const atas2 = atas || tickAddons.length > 0;
-    const have = [], pending = [], none = [];
+    const have = [], pending = [], none = [], open = [];
     const out = [];
     const sources = new Set();
+    const rfx = tickAddons.includes('roninflowx');
+    let why = '';
     for (const h of hours) {
       let cov = coveredBy(root, h);
+      const miss = tickMiss[`${root}|${h}`];
+      if (miss && Date.now() - miss.at < 10 * 60e3) why = miss.why;
+      // a rough copy: wait for the real one, unless it was just looked for and isn't there
+      if (cov?.thin && rfx && !noneAt(root, h) && !(miss && Date.now() - miss.at < 10 * 60e3)) cov = null;
       if (!cov && (dbKey || pgKey)) {
         const key = `${root}|${h}`;
         const fetchIt = dbKey ? databentoTrades(dbKey, root, h, Math.min(h + HOUR, now)).then((ticks) => storeTicks({ source: 'databento', symbol: root, from: h, to: h + HOUR, ticks }))
@@ -1113,7 +1150,7 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
       }
       const openAt = cov && tickOpen[`${cov.src}|${cov.root}|${h}`];
       if (cov) {
-        have.push(h); sources.add(cov.src);
+        have.push(h); sources.add(cov.src); if (openAt) open.push(h);
         for (const t of readTicks(tickFile(cov.src, cov.root, h)) || []) if (t[0] >= from * 1000 && t[0] < to * 1000) out.push(t);
       }
       if (openAt && atas2 && Date.now() - openAt > 60e3) {
@@ -1123,6 +1160,8 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
         tickWant[k].seen = Date.now(); tickWant[k].seq = seq;
       } else if (cov) {
         // have it
+      } else if (rfx && tickAddons.length === 1 && !atas && noneAt(root, h)) {
+        none.push(h); // RoninFlowX's data feed has nothing for it
       } else if (atas2) {
         pending.push(h);
         const k = `${root}|${h}`;
@@ -1131,7 +1170,7 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
         tickWant[k].seq = seq;
       } else none.push(h);
     }
-    return { ticks: out, hours: { have, pending, none }, sources: [...sources], canFetch: !!(dbKey || pgKey || atas2), from: atas ? 'atas' : tickAddons[0] || null, addon: atas && addonTick ? { ...addonTick, ago: Math.round((Date.now() - addonTick.at) / 1000) } : null };
+    return { ticks: out, hours: { have, pending, none, open }, why, sources: [...sources], canFetch: !!(dbKey || pgKey || atas2), from: atas ? 'atas' : tickAddons[0] || null, addon: atas && addonTick ? { ...addonTick, ago: Math.round((Date.now() - addonTick.at) / 1000) } : null };
   }
   /** The ATAS indicator asks which hour of ticks to send for its chart's market (oldest request first, one at a time). */
   let addonTick = null; // what the ATAS indicator last said about ticks (shown on the replay's Ticks button)
@@ -1177,17 +1216,20 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
   }
   // ---------- ticks around your trades, in the background (like the 1-minute bars for the days you traded) ----------
   const AUTO_TICK_DAYS = 14; // how far back
+  const AUTO_TICK_DAYS_RFX = 400; // RoninFlowX fetches past hours from its data feed, so every day you traded can be filled in
+  const OPEN_EVERY = 5 * 60e3; // the hour you're trading in is brought up to date this often
+  const autoDays = (src) => (src === 'roninflowx' ? AUTO_TICK_DAYS_RFX : AUTO_TICK_DAYS);
   const AUTO_PAD = HOUR;     // the hour before your first trade and after your last one, too
   const AUTO_SPAN = 8 * HOUR; // a position held longer than this only gets its first eight hours
   let autoCache = null;
   const autoAsked = {}; // "src|ROOT|hour" → { at, n } — each hour is offered every 10 minutes, three times at most
   const autoLast = {};  // src → last background hand-out (one every 15 s, so live trading isn't slowed)
-  /** Hours (newest first) of the markets you traded in the last two weeks that have trades of yours in them, ±1 hour. */
+  /** Hours (newest first, the one running now included) of the markets you traded that have trades of yours in them, ±1 hour. */
   function autoTickHours(now = Math.floor(Date.now() / 1000)) {
     if (cfg.addon === false || cfg.autoTicks === false) return [];
     if (autoCache && now - autoCache.at < 60) return autoCache.list;
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const since = now - AUTO_TICK_DAYS * DAY;
+    const since = now - AUTO_TICK_DAYS_RFX * DAY;
     const want = new Map();
     const span = (symbol, a, b) => {
       if (!symbol || !Number.isFinite(a)) return;
@@ -1195,11 +1237,13 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
       if (b < since || a > now) return;
       b = Math.min(b, a + AUTO_SPAN);
       const root = rootOf(symbol);
-      for (const h of hoursIn(a - AUTO_PAD, b + AUTO_PAD)) if (h + HOUR <= now) want.set(`${root}|${h}`, { root, h, date: new Date(h * 1000).toISOString().slice(0, 10) });
+      for (const h of hoursIn(a - AUTO_PAD, b + AUTO_PAD)) if (h < now - 60) want.set(`${root}|${h}`, { root, h, date: new Date(h * 1000).toISOString().slice(0, 10) });
     };
     const local = (v) => { const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(v || '')); return m ? zoned(m[1], +m[2], +m[3], tz) + (+m[4] || 0) : NaN; };
     try { for (const t of (readTrades?.() || [])) if (t?.entry && !t.deleted) span(t.symbol, local(t.entry), local(t.exit)); } catch { /* journal not readable yet */ }
-    try { for (const t of (readConnTrades?.() || [])) span(t?.symbol, Date.parse(t?.entry) / 1000, Date.parse(t?.exit) / 1000); } catch { /* inbox not ready */ }
+    // still in the trade: up to now
+    const until = (a, b) => (Number.isFinite(b) || now - a > DAY ? b : now);
+    try { for (const t of (readConnTrades?.() || [])) { const a = Date.parse(t?.entry) / 1000; span(t?.symbol, a, until(a, Date.parse(t?.exit) / 1000)); } } catch { /* inbox not ready */ }
     const list = [...want.values()].sort((x, y) => y.h - x.h);
     autoCache = { at: now, list };
     return list;
@@ -1207,13 +1251,22 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
   /** Background tick hours one add-on can send now (its own contract for that day; not saved yet; not given up on). */
   function autoTicksFor(src, { roots, max = 1 } = {}) {
     if (cfg.addonSource && cfg.addonSource !== 'any' && cfg.addonSource !== src) return [];
-    if (Date.now() - (autoLast[src] || 0) < 15e3) return [];
+    const rfx = src === 'roninflowx';
+    if (Date.now() - (autoLast[src] || 0) < (rfx ? 1000 : 15e3)) return [];
     const out = [];
+    const nowS = Date.now() / 1000, since = nowS - autoDays(src) * DAY;
     for (const w of autoTickHours()) {
+      if (w.h + HOUR < since) break;
       if (roots && !roots.includes(w.root)) continue;
-      if (coveredBy(w.root, w.h)) continue;
+      const running = w.h + HOUR > nowS;
+      if (running && !rfx) continue;
+      const cov = coveredBy(w.root, w.h);
+      const openAt = cov && tickOpen[`${cov.src}|${cov.root}|${w.h}`];
+      const refresh = rfx && !!openAt && (!running || Date.now() - openAt > OPEN_EVERY); // saved while it was running
+      if (cov && !(rfx && cov.thin) && !refresh) continue;
+      if (rfx && noneAt(w.root, w.h)) continue;
       const k = `${src}|${w.root}|${w.h}`, a = autoAsked[k];
-      if (a && (a.n >= 3 || Date.now() - a.at < 10 * 60e3)) continue;
+      if (a && (a.n >= 3 && !refresh || Date.now() - a.at < (refresh ? 60e3 : 10 * 60e3))) continue;
       const contract = src === 'atas' ? w.root : contractOn(src, w.root, w.date); // ATAS uses its chart's own contract
       if (!contract) continue;
       out.push({ symbol: w.root, contract, from: w.h, to: w.h + HOUR });
@@ -1225,18 +1278,22 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
   }
   /** For Settings: how many of those hours are saved. */
   function autoTickStatus() {
-    const list = autoTickHours();
-    const have = list.filter((w) => coveredBy(w.root, w.h)).length;
-    return { hours: list.length, have, days: AUTO_TICK_DAYS };
+    const rfx = cfg.addonSource === 'roninflowx' || tickCapable().includes('roninflowx');
+    const days = rfx ? AUTO_TICK_DAYS_RFX : AUTO_TICK_DAYS, now = Date.now() / 1000;
+    const all = autoTickHours().filter((w) => w.h + HOUR > now - days * DAY && w.h + HOUR <= now);
+    const have = all.filter((w) => { const c = coveredBy(w.root, w.h); return c && !(rfx && c.thin); }).length;
+    const none = rfx ? all.filter((w) => { const c = coveredBy(w.root, w.h); return (!c || c.thin) && noneAt(w.root, w.h); }).length : 0;
+    const last = Object.values(tickMiss).filter((m) => Date.now() - m.at < 10 * 60e3).sort((x, y) => y.at - x.at)[0];
+    return { hours: all.length - none, have, none, days, why: have < all.length - none ? last?.why || '' : '' };
   }
   /** Ticks already saved for [from, to) (at most 3 hours) — nothing is fetched or asked for. For shared views. */
-  function savedTicks(symbol, from, to) {
+  function savedTicks(symbol, from, to, exact = false) {
     const root = rootOf(symbol);
     to = Math.min(to, from + 3 * HOUR);
     const have = [], none = [], out = [], sources = new Set();
     for (const h of hoursIn(from, to)) {
       const cov = coveredBy(root, h);
-      if (!cov) { none.push(h); continue; }
+      if (!cov || (exact && cov.root !== root)) { none.push(h); continue; }
       have.push(h); sources.add(cov.src);
       for (const t of readTicks(tickFile(cov.src, cov.root, h)) || []) if (t[0] >= from * 1000 && t[0] < to * 1000) out.push(t);
     }
@@ -1244,7 +1301,7 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
   }
   handler_ticks.saved = savedTicks;
   handler_ticks.compressOld = compressOldTicks;
-  handler_ticks.store = storeTicks; handler_ticks.get = ticksFor; handler_ticks.ask = tickAsk; handler_ticks.wanted = tickWanted;
+  handler_ticks.store = storeTicks; handler_ticks.get = ticksFor; handler_ticks.ask = tickAsk; handler_ticks.wanted = tickWanted; handler_ticks.missing = tickMissing; handler_ticks.status = autoTickStatus;
 
   const send = (res, code, obj) => { res.statusCode = code; res.setHeader('Content-Type', 'application/json'); res.setHeader('Cache-Control', 'no-store'); res.end(JSON.stringify(obj)); };
 
@@ -1267,7 +1324,9 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
       if (u.pathname === '/api/candles/ticks/ingest' && req.method === 'POST') {
         if (tokenOk && !tokenOk(req)) return send(res, 401, { error: 'Missing or wrong token (Connections → Webhook / API).' });
         const body = await new Promise((resolve, reject) => { let t = ''; req.setEncoding('utf8'); req.on('data', (c) => { t += c; if (t.length > 60e6) req.destroy(); }); req.on('end', () => { try { resolve(JSON.parse(t || '{}')); } catch (e) { reject(e); } }); req.on('error', reject); });
-        return send(res, 200, { ok: true, ticks: storeTicks(body) });
+        if (body.unavailable) { tickMissing(body); return send(res, 200, { ok: true, ticks: 0 }); }
+        const n = storeTicks(body);
+        return n < 0 ? send(res, 409, { ok: false, error: 'The first part of this hour is missing: send it again' }) : send(res, 200, { ok: true, ticks: n });
       }
       if (u.pathname === '/api/candles/ticks/wanted') {
         if (tokenOk && !tokenOk(req)) return send(res, 401, { error: 'Missing or wrong token (Connections → Webhook / API).' });
@@ -1279,6 +1338,7 @@ export function createCandleHandler(dataDir, { readTrades, readConnTrades, log =
       if (u.pathname === '/api/candles/ticks') {
         const from = Math.floor(Number(u.searchParams.get('from'))), to = Math.floor(Number(u.searchParams.get('to')));
         if (!u.searchParams.get('symbol') || !Number.isFinite(from) || !Number.isFinite(to) || to <= from) return send(res, 400, { error: 'symbol, from and to (unix seconds) are needed' });
+        if (u.searchParams.get('savedOnly') === '1') return send(res, 200, { ...savedTicks(u.searchParams.get('symbol'), from, to, true), exact: true });
         return send(res, 200, await ticksFor(u.searchParams.get('symbol'), from, to));
       }
       if (u.pathname === '/api/candles/history/chart') { // the ATAS indicator: "do you want my chart's history?" / "sent it"

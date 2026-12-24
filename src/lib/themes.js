@@ -96,11 +96,11 @@ export const TEMPLATES = [
   {
     id: 'daylight', name: 'Daylight', base: 'light', blurb: 'Clean white, emerald accent',
     colors: {
-      bg: '#f6f6f7', sidebar: '#ffffff', panel: '#ffffff', card: '#ffffff', card2: '#f7f7f8', card3: '#efeff1', hover: '#f1f1f3', input: '#ffffff',
-      border: '#e6e6e9', border2: '#d9d9de',
-      fg: '#0b0b0c', fg2: '#2a2a2e', muted: '#6c6c72', muted2: '#a0a0a6',
-      primary: '#1aa87f', primary2: '#22c08f', primaryInk: '#ffffff', btnBg: '#0b0b0c', btnFg: '#ffffff',
-      pos: '#0f9a6e', posStrong: '#1aa87f', neg: '#d63a40', negStrong: '#c0343f', warn: '#c98a12', info: '#2f86d0',
+      bg: '#e8edf3', sidebar: '#ffffff', panel: '#ffffff', card: '#ffffff', card2: '#f3f6fa', card3: '#e6ecf4', hover: '#e1e9f2', input: '#ffffff',
+      border: '#bbc8d7', border2: '#95a7bd',
+      fg: '#152337', fg2: '#2e4057', muted: '#455971', muted2: '#586a81',
+      primary: '#007859', primary2: '#006749', primaryInk: '#ffffff', btnBg: '#152337', btnFg: '#ffffff',
+      pos: '#006748', posStrong: '#007859', neg: '#b1203d', negStrong: '#b02140', warn: '#875006', info: '#185fa5',
     },
   },
   {
@@ -162,7 +162,24 @@ export function findTheme(settings, id = activeThemeId(settings)) {
 }
 
 /** Put a theme on the page. */
+let hostTheme;
+const hostListeners = new Set();
+export const subscribeHostTheme = (fn) => { hostListeners.add(fn); return () => hostListeners.delete(fn); };
+export const readHostTheme = () => hostTheme;
+if (typeof window !== 'undefined' && window.parent !== window && new URLSearchParams(window.location.search).get('rfx') === '1') {
+  window.addEventListener('message', ({ source, data }) => {
+    if (source !== window.parent || data?.type !== 'rfx:appearance' || !['dark','light'].includes(data.mode)) return;
+    if (![data.accent,data.text,data.ink].every(v => typeof v === 'string' && /^#[a-f0-9]{6}$/i.test(v))) return;
+    const base = TEMPLATES.find(t => t.id === defaultFor(data.mode));
+    hostTheme = { ...base, colors: { ...base.colors, primary:data.accent, primaryInk:data.ink, primary2:data.text } };
+    document.documentElement.style.setProperty('--host-accent-text',data.text);
+    applyTheme(hostTheme);
+    hostListeners.forEach(fn => fn());
+  });
+}
+
 export function applyTheme(theme) {
+  if (hostTheme) theme = hostTheme;
   const el = document.documentElement;
   el.dataset.theme = theme.base;
   for (const [key, cssVar] of COLOR_KEYS) if (theme.colors[key]) el.style.setProperty(cssVar, theme.colors[key]);

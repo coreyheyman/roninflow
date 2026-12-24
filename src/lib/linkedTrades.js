@@ -3,7 +3,7 @@
 // nothing is lost when the account you journal on is breached or closed.
 
 /** The trade fields that make up a review. */
-export const REVIEW_FIELDS = ['notes', 'tags', 'strategyId', 'blockers', 'rating', 'screenshots', 'reviewed'];
+export const REVIEW_FIELDS = ['notes', 'tags', 'strategyId', 'blockers', 'rating', 'screenshots', 'reviewed', 'thesis', 'invalidation', 'planned', 'ruleCheck', 'decisions', 'shotInfo'];
 
 /** How far apart two copies' entries can be (seconds). */
 export const LINK_TOLERANCE = 60;
@@ -63,7 +63,8 @@ export function mergeReview(into, from) {
     const a = into[k], b = from[k];
     if (empty(b)) continue;
     if (Array.isArray(b)) {
-      const merged = [...new Set([...(a || []), ...b])];
+      // (pictures you drew on and decisions are objects: compared by what they hold, so nothing is added twice)
+      const merged = [...new Map([...(a || []), ...b].map((x) => [typeof x === 'object' ? JSON.stringify(x) : x, x])).values()];
       if (merged.length !== (a || []).length) patch[k] = merged;
     } else if (empty(a)) patch[k] = b;
   }

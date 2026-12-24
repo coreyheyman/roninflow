@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, X, Share, Sparkles, Pause, Play } from 'lucide-react';
 import { useStore, useAccountTrades } from '../store/store';
-import { groupByDay, toDate, keyOf, fmtMoney, fmtCompact, fmtDate, fmtTime12, WEEKDAYS, MONTHS, MONTHS_LONG, periodMetrics, ratioText } from '../lib/stats';
+import { closeDay, groupByDay, toDate, keyOf, fmtMoney, fmtCompact, fmtDate, fmtTime12, WEEKDAYS, MONTHS, MONTHS_LONG, periodMetrics, ratioText } from '../lib/stats';
 import { REVIEW_TYPES, inPeriod, shiftPeriod, periodOf, reviewKey, commitmentField } from '../lib/reviews';
 import { playbookOf } from '../lib/playbook';
 
@@ -176,7 +176,7 @@ export function buildPeriodSlides({ p, trades, state, initial }) {
   // 10 · top days / months
   if (p.type === 'yearly') {
     const months = [];
-    for (let k = 0; k < 12; k++) { const t = list.filter((x) => toDate(x.entry).getMonth() === k); if (t.length) months.push({ label: MONTHS_LONG[k], sub: `${t.length} trades`, value: t.reduce((a, x) => a + x.pnl, 0) }); }
+    for (let k = 0; k < 12; k++) { const t = list.filter((x) => toDate(closeDay(x)).getMonth() === k); if (t.length) months.push({ label: MONTHS_LONG[k], sub: `${t.length} trades`, value: t.reduce((a, x) => a + x.pnl, 0) }); }
     if (months.length >= 3) slides.push({ id: 'top', theme: 'peach', title: 'Top Months', rows: months.sort((a, b) => b.value - a.value).slice(0, 3), foot: `${months.filter((x) => x.value > 0).length} of ${months.length} months were green.` });
   }
   if (p.type !== 'weekly' && days.length >= 4 && !slides.some((x) => x.id === 'top')) {

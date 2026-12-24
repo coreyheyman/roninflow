@@ -1,3 +1,6 @@
+import { rootOf } from '../lib/backtest';
+import { useSyncExternalStore } from 'react';
+import { subscribeHostTheme, readHostTheme } from '../lib/themes';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, RefreshCw, Palette, Check, ChevronDown, Expand } from 'lucide-react';
 import { lazy, Suspense } from 'react';
@@ -40,8 +43,7 @@ export function loadLib() {
 }
 
 export const TICKS = { ES: 0.25, MES: 0.25, NQ: 0.25, MNQ: 0.25, YM: 1, MYM: 1, RTY: 0.1, M2K: 0.1, CL: 0.01, MCL: 0.01, QM: 0.025, GC: 0.1, MGC: 0.1, SI: 0.005, SIL: 0.005, HG: 0.0005, NG: 0.001, QG: 0.005, ZB: 0.03125, ZN: 0.015625, '6E': 0.00005, M6E: 0.0001, '6J': 0.0000005, '6B': 0.0001, '6A': 0.00005, BTC: 5, MBT: 5, ETH: 0.5, MET: 0.05 };
-const ROOTS = Object.keys(TICKS).sort((a, b) => b.length - a.length);
-export const rootOf = (s) => { const u = String(s || '').toUpperCase(); return ROOTS.find((r) => u.startsWith(r)) || u; };
+export { rootOf };
 export const decimals = (x) => { const s = String(x); return s.includes('e-') ? Number(s.split('e-')[1]) : (s.split('.')[1] || '').length; };
 
 const epoch = (iso) => Math.floor(new Date(iso).getTime() / 1000); // journal times are local wall-clock
@@ -223,7 +225,8 @@ export default function ExecChart({ date: dateProp, trades: tradesProp, onOpenTr
   openRef.current = onOpenTrade;
   const tipRef = useRef(null);
   const viewRef = useRef(null); // keeps your zoom when the chart redraws (live refresh, theme change)
-  const themeKey = `${state.settings.themeId}|${state.settings.theme}|${JSON.stringify(state.settings.customThemes || [])}|${JSON.stringify(state.settings.chartColors || {})}`;
+  const host = useSyncExternalStore(subscribeHostTheme, readHostTheme);
+  const themeKey = `${host?.base}|${host?.colors.primary}|${state.settings.themeId}|${state.settings.theme}|${JSON.stringify(state.settings.customThemes || [])}|${JSON.stringify(state.settings.chartColors || {})}`;
   const [colorsOpen, setColorsOpen] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
   const legendColors = useMemo(() => chartColors(state.settings.chartColors), [themeKey]); // eslint-disable-line react-hooks/exhaustive-deps

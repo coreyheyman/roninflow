@@ -1,5 +1,9 @@
 // Daily diary mental-state analytics: mood (pre/post), sleep, focus, and execution vs. trading performance.
-import { groupByDay, inRange } from './stats.js';
+import { groupByDay, inRange, toDate } from './stats.js';
+import { checkedInFirst } from './diaryRecord.js';
+
+/** Fewer days than this on either side, and a difference between them says little. */
+export const ENOUGH_DAYS = 15;
 
 export const MOOD_EMOJIS = ['😫', '😕', '😐', '🙂', '😄'];
 export const MOOD_NAMES = ['Stressed', 'Low', 'Neutral', 'Good', 'Locked in'];
@@ -77,13 +81,15 @@ export function moodBreakdown(trades, diary = {}, factorKey = 'mood') {
   const factor = MOOD_FACTORS[factorKey] || MOOD_FACTORS.mood;
   const buckets = new Map();
   for (let r = 5; r >= 1; r--) {
-    buckets.set(r, { rating: r, label: ratingLabel(factor.kind, r), short: ratingShort(factor.kind, r), days: 0, trades: 0, wins: 0, net: 0, grossWin: 0, grossLoss: 0, blockers: 0, flaggedTrades: 0 });
+    buckets.set(r, { rating: r, label: ratingLabel(factor.kind, r), short: ratingShort(factor.kind, r), days: 0, trades: 0, wins: 0, net: 0, grossWin: 0, grossLoss: 0, blockers: 0, flaggedTrades: 0, starts: [], nets: [] });
   }
 
   const byDay = groupByDay(trades);
   let loggedDays = 0;
   let loggedTrades = 0;
   let unloggedDays = 0;
+  let lateDays = 0; // rated after the first trade, when the result may already have colored it
+  const before = factor.key === 'mood' || factor.key === 'sleep' || factor.key === 'focus';
 
   for (const d of byDay) {
     const rating = factor.of(diary?.[d.date]);
@@ -91,6 +97,8 @@ export function moodBreakdown(trades, diary = {}, factorKey = 'mood') {
     const b = buckets.get(rating);
     b.days += 1;
     loggedDays += 1;
+    if (before && checkedInFirst(diary[d.date], d.start) === false) lateDays += 1;
+    const at = toDate(d.start); b.starts.push(at.getHours() * 60 + at.getMinutes()); b.nets.push(d.net);
     for (const t of d.trades) {
       b.trades += 1;
       loggedTrades += 1;
@@ -117,7 +125,9 @@ export function moodBreakdown(trades, diary = {}, factorKey = 'mood') {
     const n = list.reduce((a, r) => a + r.trades, 0);
     const net = list.reduce((a, r) => a + r.net, 0);
     const wins = list.reduce((a, r) => a + r.wins, 0);
-    return { days, trades: n, net, avgDay: days ? net / days : 0, winRate: n ? (wins / n) * 100 : 0 };
+    const starts = list.flatMap((r) => r.starts).sort((a, b) => a - b), nets = list.flatMap((r) => r.nets);
+    const mean = days ? nets.reduce((a, b) => a + b, 0) / days : 0, spread = days > 1 ? nets.reduce((a, v) => a + (v - mean) ** 2, 0) / (days - 1) / days : 0;
+    return { days, trades: n, net, avgDay: days ? net / days : 0, winRate: n ? (wins / n) * 100 : 0, start: starts.length ? starts[Math.floor(starts.length / 2)] : null, spread };
   };
   const high = sumGroup(rows.filter((r) => r.rating >= 4));
   const low = sumGroup(rows.filter((r) => r.rating <= 2));
@@ -128,7 +138,8 @@ export function moodBreakdown(trades, diary = {}, factorKey = 'mood') {
     loggedDays,
     loggedTrades,
     unloggedDays,
-    compare: high.days > 0 && low.days > 0 ? { high, low } : null,
+    lateDays,
+    compare: high.days > 0 && low.days > 0 ? { high, low, ...readCompare(high, low) } : null,
   };
 }
 
@@ -208,4 +219,12 @@ export function moodTimeline(trades, diary = {}, range = null) {
       dropDays,
     },
   };
+}
+
+/** How much a difference between good and bad days can carry: 'few' (too few days), 'even' (within normal swings) or 'gap'. */
+function readCompare(high, low) {
+  const few = Math.min(high.days, low.days) < ENOUGH_DAYS, noise = 2 * Math.sqrt(high.spread + low.spread), gap = high.avgDay - low.avgDay;
+  // A different usual start time can explain the gap by itself.
+  const hours = high.start !== null && low.start !== null && Math.abs(high.start - low.start) >= 60;
+  return { strength: few ? 'few' : Math.abs(gap) <= noise ? 'even' : 'gap', hours };
 }

@@ -3,7 +3,7 @@ import { parseCsv, pad, wallClock } from './stats.js';
 import { readXlsx } from './xlsx.js';
 
 // contract specs, symbol roots and fill pairing live in pairing.js (also used by the server's connector inbox)
-import { POINT_VALUES, rootSymbol, fillsToTrades } from './pairing.js';
+import { POINT_VALUES, rootSymbol, fillsToTrades, fillGaps } from './pairing.js';
 export { POINT_VALUES, rootSymbol, fillsToTrades };
 
 // ---------- parsing helpers ----------
@@ -166,13 +166,13 @@ const sideOf = (v, qty) => {
 export function convert(rows, opts) {
   // feePerSide: commission per contract per side, for files that don't list commissions (TradingView's order history
   // for a broker account, for one) — used only where a row has none of its own
-  const { mode, map, headerRow, dateOrder = 'auto', tz = 'local', multipliers = {}, pnlIncludesFees = false, feePerSide = 0 } = opts;
+  const { mode, map, headerRow, dateOrder = 'auto', tz = 'local', multipliers = {}, pnlIncludesFees = false, feePerSide = 0, openings = {} } = opts;
   const extra = Math.max(0, Number(feePerSide) || 0);
   const get = (r, k) => (map[k] === undefined || map[k] === '' ? undefined : r[map[k]]);
   const body = rows.slice(headerRow + 1).filter((r) => r && r.some((c) => String(c).trim() !== ''));
   const errors = [];
   const multOf = (root) => multipliers[root] ?? POINT_VALUES[root];
-  let trades = [], open = [];
+  let trades = [], open = [], gaps = [];
 
   if (mode === 'fills') {
     const fills = [];
@@ -188,8 +188,9 @@ export function convert(rows, opts) {
       const own = Math.abs(toNumber(get(r, 'commission')) || 0);
       fills.push({ row: i, account: String(get(r, 'account') ?? '').trim() || 'Imported', contract, root: rootSymbol(contract), time, side, qty: Math.abs(rawQty), price, commission: own || extra * Math.abs(rawQty), id: get(r, 'id') ?? '' });
     });
-    const res = fillsToTrades(fills);
+    const res = fillsToTrades(fills, { openings });
     open = res.open;
+    gaps = fillGaps(fills); // before your corrections, so each one stays on screen to change
     trades = res.trades.map((t) => {
       const m = multOf(t.symbol);
       const gross = m ? (t.exitPrice - t.entryPrice) * (t.direction === 'Long' ? 1 : -1) * m * t.qty : NaN;
@@ -233,7 +234,7 @@ export function convert(rows, opts) {
     });
   }
   trades.sort((a, b) => a.entry.localeCompare(b.entry));
-  return { trades, open, errors, rowCount: body.length };
+  return { trades, open, gaps, errors, rowCount: body.length };
 }
 
 /** Identity of a trade for de-duplication: to the second, with prices and P&L to the cent. */

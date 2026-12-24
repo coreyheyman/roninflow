@@ -1,10 +1,10 @@
 // Custom chart widget: group trades by a dimension (symbol, weekday, month, strategy …) and plot up to three metrics.
-import { toDate, keyOf, holdSeconds, groupByDay, WEEKDAYS } from './stats.js';
+import { toDate, keyOf, holdSeconds, groupByDay, closeDay, maxDrawdown, WEEKDAYS } from './stats.js';
 import { MOOD_FACTORS, MOOD_BUCKETS, STAR_BUCKETS, ratingShort } from './moodStats.js';
 
 const diaryFactor = (t, c, k) => {
   const f = MOOD_FACTORS[k];
-  const r = f.of(c.diary?.[String(t.entry).slice(0, 10)]);
+  const r = f.of(c.diary?.[closeDay(t)]);
   return ratingShort(f.kind, r);
 };
 
@@ -15,16 +15,16 @@ const short = (k) => { const d = toDate(k); return `${MONTHS[d.getMonth()]} ${d.
 
 /** Ways to group trades: key(trade, ctx) → group key (or keys); order: 'time' (sort by key), a fixed list, or by count. */
 export const DIMENSIONS = [
-  { key: 'day', label: 'Each day', of: (t) => String(t.entry).slice(0, 10), order: 'time', fmt: short },
-  { key: 'week', label: 'Each week', of: (t) => weekStart(toDate(t.entry)), order: 'time', fmt: (k) => `Wk of ${short(k)}` },
-  { key: 'month', label: 'Each month', of: (t) => String(t.entry).slice(0, 7), order: 'time', fmt: (k) => `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(2, 4)}` },
-  { key: 'weekday', label: 'Day of week', of: (t) => WEEKDAYS[toDate(t.entry).getDay()], order: [1, 2, 3, 4, 5, 6, 0].map((d) => WEEKDAYS[d]) },
+  { key: 'day', label: 'Each day', of: (t) => closeDay(t), order: 'time', fmt: short },
+  { key: 'week', label: 'Each week', of: (t) => weekStart(toDate(closeDay(t))), order: 'time', fmt: (k) => `Wk of ${short(k)}` },
+  { key: 'month', label: 'Each month', of: (t) => closeDay(t).slice(0, 7), order: 'time', fmt: (k) => `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(2, 4)}` },
+  { key: 'weekday', label: 'Day of week', of: (t) => WEEKDAYS[toDate(closeDay(t)).getDay()], order: [1, 2, 3, 4, 5, 6, 0].map((d) => WEEKDAYS[d]) },
   { key: 'hour', label: 'Hour of day', of: (t) => `${String(toDate(t.entry).getHours()).padStart(2, '0')}:00`, order: 'time' },
-  { key: 'monthOfYear', label: 'Month of year', of: (t) => MONTHS[toDate(t.entry).getMonth()], order: MONTHS },
+  { key: 'monthOfYear', label: 'Month of year', of: (t) => MONTHS[toDate(closeDay(t)).getMonth()], order: MONTHS },
   { key: 'symbol', label: 'Symbol', of: (t) => t.symbol || '—', order: 'count' },
   { key: 'strategy', label: 'Strategy', of: (t, c) => c.strategies?.get(t.strategyId) || 'No strategy', order: 'count' },
   { key: 'tag', label: 'Tag', of: (t) => (t.tags?.length ? t.tags : ['No tag']), order: 'count' },
-  { key: 'condition', label: 'Market condition', of: (t, c) => c.regimes?.get(c.diary?.[String(t.entry).slice(0, 10)]?.pre?.regime) || 'Not logged', order: 'count' },
+  { key: 'condition', label: 'Market condition', of: (t, c) => c.regimes?.get(c.diary?.[closeDay(t)]?.pre?.regime) || 'Not logged', order: 'count' },
   { key: 'mood', label: 'Pre-session mood', of: (t, c) => diaryFactor(t, c, 'mood'), order: [...MOOD_BUCKETS, 'Not logged'] },
   { key: 'moodAfter', label: 'Mood after', of: (t, c) => diaryFactor(t, c, 'moodAfter'), order: [...MOOD_BUCKETS, 'Not logged'] },
   { key: 'sleep', label: 'Sleep', of: (t, c) => diaryFactor(t, c, 'sleep'), order: [...STAR_BUCKETS, 'Not logged'] },
@@ -39,11 +39,7 @@ const sum = (l, f) => l.reduce((a, t) => a + f(t), 0);
 const wins = (l) => l.filter((t) => t.pnl > 0);
 const losses = (l) => l.filter((t) => t.pnl < 0);
 const avg = (l, f) => (l.length ? sum(l, f) / l.length : 0);
-function dd(l) {
-  let c = 0, peak = 0, m = 0;
-  for (const t of [...l].sort((a, b) => String(a.entry).localeCompare(String(b.entry)))) { c += t.pnl; peak = Math.max(peak, c); m = Math.max(m, peak - c); }
-  return -m;
-}
+const dd = (l) => -maxDrawdown(l) || 0;
 
 /** What can be plotted; unit decides the axis ($, %, n = count, x = ratio, min = minutes). */
 export const METRICS = [

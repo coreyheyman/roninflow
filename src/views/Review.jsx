@@ -1,3 +1,5 @@
+import { answerReview, checkGoal, finishReview, GOAL_KINDS, reopenReview, sinceReview } from '../lib/reviewRecord';
+import { adherence } from '../lib/playbookRecord';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Maximize2, ChevronLeft, ChevronRight, ChartArea, ChartColumn, ChartColumnStacked, CircleCheck, CircleDashed, Clock3, Flag, Quote, RotateCcw, TriangleExclamationPoint as TriangleAlert, ArrowRight, Pencil, Target, ChevronUp, ChevronDown, Trash, Plus, Check } from 'lucide-react';
@@ -8,6 +10,7 @@ import { playbookOf, regimeGroups } from '../lib/playbook';
 import { DiaryDayModal } from './Diary';
 import { TradeDrawer } from '../components/TradeForms';
 import { StatLabel } from '../components/StatInfo';
+import StatRows from '../components/StatRows';
 import { statKey } from '../lib/statInfo';
 import { useOpenReview as useGlobalOpenReview } from '../lib/dayPopup';
 import { WrappedButton } from '../components/Wrapped';
@@ -356,6 +359,38 @@ function QuestionEditor({ type, onClose }) {
   );
 }
 
+/** What changed in this period after its review was finished. */
+function SinceReview({ review, trades }) {
+  const d = useMemo(() => sinceReview(review?.snap, trades), [review?.snap, trades]);
+  const old = review?.revisions || [], done = review?.history || [];
+  if (!d && !old.length && !done.length) return null;
+  const line = (n, what, v) => n > 0 && <div>{n} trade{n === 1 ? '' : 's'} {what} (<Private>{fmtMoney(v, { sign: true })}</Private>)</div>;
+  return (
+    <div className="rv-since">
+      {d && <><b>The numbers changed after you finished this review.</b> <span>Net was <Private>{fmtMoney(d.was)}</Private>, now <Private>{fmtMoney(d.now)}</Private>.</span>
+        {line(d.added.length, 'added later', d.sum.added)}{line(d.removed.length, 'removed', d.sum.removed)}{line(d.changed.length, 'corrected', d.sum.changed)}</>}
+      {done.length > 0 && <div className="muted">Finished {done.length + (review.completedAt ? 1 : 0)} times. Earlier: {done.map((h) => `${fmtDate(h.at)} at ${fmtMoney(h.net, { sign: true })}`).join(', ')}.</div>}
+      {old.length > 0 && <details className="rec-orig"><summary>{old.length} answer{old.length === 1 ? '' : 's'} changed after finishing</summary>{old.map((r, i) => <p key={i}><span className="muted">Before {fmtDate(r.at)}:</span> {r.was}</p>)}</details>}
+    </div>
+  );
+}
+
+/** A number to hold the commitment to, checked in the next period. */
+function GoalPicker({ value, onChange }) {
+  const { state } = useStore();
+  const blockers = state.settings.playbook?.blockers || [...new Set(state.trades.flatMap((t) => t.blockers || []))];
+  const g = value || { kind: '', target: '' }, kind = GOAL_KINDS.find((k) => k.id === g.kind);
+  return (
+    <div className="row gap8 wrap" style={{ marginTop: 14, fontSize: 13 }}>
+      <span className="muted">Measure it next time by</span>
+      <select className="select" style={{ width: 'auto' }} value={g.kind} onChange={(e) => onChange(e.target.value ? { ...g, kind: e.target.value } : null)} aria-label="How to measure the commitment">
+        <option value="">nothing, just the words</option>{GOAL_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
+      {g.kind === 'blocker' && <select className="select" style={{ width: 'auto' }} value={g.blocker || ''} onChange={(e) => onChange({ ...g, blocker: e.target.value })} aria-label="Edge blocker"><option value="">Which one?</option>{blockers.map((b) => <option key={b}>{b}</option>)}</select>}
+      {kind && <><input className="input" type="number" min="0" style={{ width: 90 }} value={g.target} onChange={(e) => onChange({ ...g, target: e.target.value })} aria-label="Target" /><span className="muted">{kind.unit}</span></>}
+    </div>
+  );
+}
+
 function ReviewForm({ period }) {
   const { state, saveReview } = useStore();
   const key = reviewKey(period);
@@ -365,7 +400,10 @@ function ReviewForm({ period }) {
   const [editQs, setEditQs] = useState(false);
   const answers = review?.answers || {};
   const filled = prompts.filter((q) => answers[q.id]?.trim()).length;
-  const set = (id, v) => saveReview(key, (cur) => ({ ...cur, answers: { ...(cur.answers || {}), [id]: v } }));
+  const all = useAccountTrades(), mine = useMemo(() => all.filter((t) => inPeriod(t, period)), [all, period]);
+  // the finished numbers belong to the accounts that were in view then
+  const scope = state.settings.account, same = !review?.snap || (review.snapFor || 'all') === scope;
+  const set = (id, v) => saveReview(key, (cur) => answerReview(cur, id, v));
   const noun = REVIEW_TYPES.find((t) => t.id === period.type).noun;
   return (
     <div className="panel rv-form">
@@ -393,13 +431,15 @@ function ReviewForm({ period }) {
           </label>
         ))}
       </div>
+      <GoalPicker value={review?.goal} onChange={(goal) => saveReview(key, { goal })} />
+      {same && <SinceReview review={review} trades={mine} />}
       <div className="row gap12" style={{ marginTop: 16, flexWrap: 'wrap' }}>
         <span className="muted" style={{ fontSize: 12.5 }}>Saved automatically{review?.updatedAt ? ` · ${fmtTime12(review.updatedAt)}` : ''}</span>
         <div className="grow" />
         {review?.completedAt ? (
-          <button className="btn" data-edit onClick={() => saveReview(key, { completedAt: null })}><RotateCcw size={14} /> Reopen review</button>
+          <button className="btn" data-edit onClick={() => saveReview(key, reopenReview)}><RotateCcw size={14} /> Reopen review</button>
         ) : (
-          <button className="btn primary" data-edit disabled={!filled} onClick={() => saveReview(key, { completedAt: new Date().toISOString() })}><CircleCheck size={15} /> Mark {noun} reviewed</button>
+          <button className="btn primary" data-edit disabled={!filled} onClick={() => saveReview(key, (cur) => ({ ...finishReview(cur, mine), snapFor: scope }))}><CircleCheck size={15} /> Mark {noun} reviewed</button>
         )}
       </div>
     </div>
@@ -502,14 +542,17 @@ function Commitment({ period }) {
   const { state } = useStore();
   const prev = shiftPeriod(period, -1);
   const field = commitmentField(state, period.type);
-  const text = state.reviews?.[reviewKey(prev)]?.answers?.[field];
-  if (!text?.trim()) return null;
+  const before = state.reviews?.[reviewKey(prev)], text = before?.answers?.[field];
+  const all = useAccountTrades();
+  const goal = useMemo(() => (before?.goal ? checkGoal(before.goal, all.filter((t) => inPeriod(t, period)), { ruleScore: (t) => adherence(t.ruleCheck) }) : null), [before?.goal, all, period]);
+  if (!text?.trim() && !goal) return null;
   return (
     <RevLink p={prev} className="panel rv-commit">
       <Quote size={16} className="accent" style={{ flexShrink: 0, marginTop: 2 }} />
       <div className="grow">
         <div className="rv-tile-l">Your commitment from {period.type === 'weekly' ? 'last week' : prev.label}</div>
         <div style={{ whiteSpace: 'pre-wrap', marginTop: 4, lineHeight: 1.55 }}>{text}</div>
+        {goal && <div style={{ marginTop: 6, fontSize: 13 }}>{goal.name}. {goal.shown === null ? <span className="muted">Nothing to measure yet.</span> : <b className={goal.ok ? 'pos' : 'neg'}>{goal.shown} so far, {goal.ok ? 'kept' : 'not kept'}</b>}</div>}
       </div>
     </RevLink>
   );
@@ -956,7 +999,7 @@ export default function Review({ type = 'weekly', id }) {
         <ReviewShare />
         <Seg value={kind} onChange={(v) => navigate(`review/${v}`)} options={REVIEW_TYPES.map((t) => ({ value: t.id, label: t.label }))} />
       </div>
-      <ReviewBody period={period} all={all} />
+      <StatRows trades={trades}><ReviewBody period={period} all={all} /></StatRows>
       {revOpen && <ReviewModal period={revOpen} onPeriod={setRevOpen} onClose={() => setRevOpen(null)} />}
       {dayOpen && <DiaryDayModal date={dayOpen} onClose={() => setDayOpen(null)} />}
     </div>

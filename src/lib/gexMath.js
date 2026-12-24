@@ -45,17 +45,28 @@ function expiryMsRaw(exp) {
   return Date.parse(`${exp}T16:00:00Z`) + offH * 3600e3;
 }
 
+/**
+ * Monthly index options (roots SPX, NDX, RUT, VIX) are AM-settled: they stop trading the day before and settle at the
+ * expiration day's open, while SPXW, NDXP, RUTW … run to 4:00 PM. Counting an AM option's gamma until 4:00 PM would put
+ * the monthly expiration's often-huge open interest into a whole day's levels after it had already settled.
+ */
+const AM_ROOTS = new Set(['SPX', 'NDX', 'RUT', 'VIX']);
+export function rowExpiryMs(r) {
+  const ms = expiryMs(r.exp);
+  return r.root && AM_ROOTS.has(r.root) ? ms - 6.5 * 3600e3 : ms;
+}
+
 // ---------- the numbers ----------
 /**
  * rows: [{ exp, type 'C'|'P', strike, oi, gamma?, iv?, mult? }] (gamma per share per point; worked out from iv if missing)
  * → GEX in dollars per 1% move, by strike; walls; the aggregate profile and where it crosses zero (the gamma flip).
  */
 export function computeGex(rows, { spot, now = Date.now(), exps = null, range = 0.06 } = {}) {
-  const use = rows.filter((r) => r.oi > 0 && r.strike > 0 && (!exps || exps.includes(r.exp)) && expiryMs(r.exp) > now - 3600e3);
+  const use = rows.filter((r) => r.oi > 0 && r.strike > 0 && (!exps || exps.includes(r.exp)) && rowExpiryMs(r) > now); // settled options have no gamma
   const by = new Map();
   let total = 0;
   for (const r of use) {
-    const T = (expiryMs(r.exp) - now) / YEAR_MS;
+    const T = (rowExpiryMs(r) - now) / YEAR_MS;
     const g = r.gamma > 0 ? r.gamma : bsGreeks(spot, r.strike, T, r.iv, r.type)?.gamma || 0;
     const gex = g * r.oi * (r.mult || 100) * spot * spot * 0.01 * (r.type === 'C' ? 1 : -1);
     const s = by.get(r.strike) || { strike: r.strike, call: 0, put: 0, callOi: 0, putOi: 0 };
@@ -68,8 +79,9 @@ export function computeGex(rows, { spot, now = Date.now(), exps = null, range = 
   for (const s of strikes) { s.net = s.call + s.put; cum += s.net; s.cum = cum; }
   const near = strikes.filter((s) => Math.abs(s.strike / spot - 1) <= range * 2);
   const pick = (list, f) => list.reduce((a, s) => (a == null || f(s) > f(a) ? s : a), null);
-  const callWall = pick(near, (s) => s.call)?.strike ?? null;
-  const putWall = pick(near, (s) => -s.put)?.strike ?? null;
+  // a wall needs real gamma: with no calls (or puts) there is no wall, not the first strike on the list
+  const callWall = pick(near.filter((s) => s.call > 0), (s) => s.call)?.strike ?? null;
+  const putWall = pick(near.filter((s) => s.put < 0), (s) => -s.put)?.strike ?? null;
   // aggregate profile: total GEX recomputed as if price were each level (Greeks from each option's IV)
   const profile = [];
   const withIv = use.filter((r) => r.iv > 0);
@@ -79,7 +91,7 @@ export function computeGex(rows, { spot, now = Date.now(), exps = null, range = 
       const S = lo + (hi - lo) * i / steps;
       let g = 0;
       for (const r of withIv) {
-        const bs = bsGreeks(S, r.strike, (expiryMs(r.exp) - now) / YEAR_MS, r.iv, r.type);
+        const bs = bsGreeks(S, r.strike, (rowExpiryMs(r) - now) / YEAR_MS, r.iv, r.type);
         if (bs) g += bs.gamma * r.oi * (r.mult || 100) * S * S * 0.01 * (r.type === 'C' ? 1 : -1);
       }
       profile.push({ price: S, gex: g });
@@ -103,8 +115,8 @@ export function computeVannaCharm(rows, { spot, now = Date.now(), minDte = 0, ma
   const by = new Map();
   for (const r of rows) {
     if (!(r.oi > 0 && r.iv > 0) || Math.abs(r.strike / spot - 1) > range) continue;
-    const ms = expiryMs(r.exp) - now, dte = ms / 864e5;
-    if (ms < -3600e3 || dte < minDte || dte > maxDte + 1) continue;
+    const ms = rowExpiryMs(r) - now, dte = ms / 864e5;
+    if (ms <= 0 || dte < minDte || dte > maxDte + 1) continue;
     const g = bsGreeks(spot, r.strike, ms / YEAR_MS, r.iv, r.type);
     if (!g) continue;
     const sign = r.type === 'C' ? 1 : -1, n = r.oi * (r.mult || 100);

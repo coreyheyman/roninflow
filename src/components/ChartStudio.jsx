@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+import { subscribeHostTheme, readHostTheme } from '../lib/themes';
 // The full-screen chart: a day's candles with your executions, drawing tools (lines, rays, rectangles, Fibonacci,
 // measure, long/short positions, brush, text), indicators (EMA, SMA, VWAP, Bollinger, volume, RSI, MACD) and a
 // bar-by-bar replay. Built on TradingView Lightweight Charts™; the drawings are our own layer on top of it and are
@@ -476,7 +478,8 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
   const tick = TICKS[root];
   const prec = tick ? decimals(tick) : 2;
   const fmtP = useCallback((v) => Number(v).toFixed(prec), [prec]);
-  const themeKey = `${state.settings.themeId}|${state.settings.theme}|${JSON.stringify(state.settings.customThemes || [])}|${JSON.stringify(state.settings.chartColors || {})}`;
+  const host = useSyncExternalStore(subscribeHostTheme, readHostTheme);
+  const themeKey = `${host?.base}|${host?.colors.primary}|${state.settings.themeId}|${state.settings.theme}|${JSON.stringify(state.settings.customThemes || [])}|${JSON.stringify(state.settings.chartColors || {})}`;
 
   // ---------------------------------------------------------------- data
   const [rec, setRec] = useState({ status: 'loading' });
@@ -658,6 +661,7 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
   // `subAt` (the one after idx) shown so far.
   const tickWanted = studio.ticks !== false && !candleSource && srcIv <= 60;
   const ticksRef = useRef(new Map()); // UTC hour start → [[ms, price, size, side]] | 'pending' | 'none'
+  const openHours = useRef(new Map()); // hour still running → when to look again
   const pendingSince = useRef(new Map());
   const barTicks = useRef(new Map()); // row time → that bar's ticks (cut from its hour once)
   const tickedTimes = useRef(new Set()); // bars already played tick by tick (their orders are done)
@@ -685,16 +689,17 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
   useEffect(() => {
     for (const [h, v] of ticksRef.current) if (!Array.isArray(v)) ticksRef.current.delete(h);
     pendingSince.current = new Map();
+    openHours.current = new Map();
     barTicks.current = new Map();
     setTickState({ status: 'idle', source: '' });
   }, [date]);
   useEffect(() => {
     if (!tickWanted || tickHour == null) return undefined;
     let alive = true, timer;
-    const NAME = { atas: 'ATAS', ninjatrader: 'NinjaTrader', quantower: 'Quantower', metatrader: 'MetaTrader', ctrader: 'cTrader', sierrachart: 'Sierra Chart', databento: 'Databento', polygon: 'Polygon', demo: 'demo', snapshot: 'saved', ...(IS_VIEWER ? { atas: 'saved', ninjatrader: 'saved', quantower: 'saved', metatrader: 'saved', ctrader: 'saved', sierrachart: 'saved' } : {}) };
+    const NAME = { roninflowx: 'RoninFlowX', atas: 'ATAS', ninjatrader: 'NinjaTrader', quantower: 'Quantower', metatrader: 'MetaTrader', ctrader: 'cTrader', sierrachart: 'Sierra Chart', databento: 'Databento', polygon: 'Polygon', demo: 'demo', snapshot: 'saved', ...(IS_VIEWER ? { atas: 'saved', ninjatrader: 'saved', quantower: 'saved', metatrader: 'saved', ctrader: 'saved', sierrachart: 'saved' } : {}) };
     const load = async () => {
       // the hour the replay is in and the next one, in one request; 'slow' hours (waited a long time) keep being checked
-      const need = [tickHour, tickHour + 3600].filter((h) => { const g = ticksRef.current.get(h); return g === undefined || g === 'pending' || g === 'slow'; });
+      const need = [tickHour, tickHour + 3600].filter((h) => { const g = ticksRef.current.get(h); return g === undefined || g === 'pending' || g === 'slow' || (openHours.current.get(h) || Infinity) < Date.now(); });
       if (!need.length) return;
       let again = 0;
       try {
@@ -711,17 +716,20 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
           for (const t of j.ticks || []) { const h = Math.floor(t[0] / 1000 / 3600) * 3600; if (!byHour.has(h)) byHour.set(h, []); byHour.get(h).push(t); }
           const via = NAME[j.from] || j.from || '';
           for (const h of need) {
-            if (have.has(h)) { ticksRef.current.set(h, byHour.get(h) || []); pendingSince.current.delete(h); setTickState({ status: 'ok', source: j.sources?.[0] || '', name: NAME[j.sources?.[0]] || j.sources?.[0] || '' }); continue; }
+            if (have.has(h)) {
+              // an hour still running (or saved while it was): look again every minute
+              if ((j.hours?.open || []).includes(h)) { openHours.current.set(h, Date.now() + 59e3); again = again || 60000; } else openHours.current.delete(h);
+              ticksRef.current.set(h, byHour.get(h) || []); pendingSince.current.delete(h); setTickState({ status: 'ok', source: j.sources?.[0] || '', name: NAME[j.sources?.[0]] || j.sources?.[0] || '' }); continue; }
             if (pend.has(h)) {
               if (!pendingSince.current.has(h)) pendingSince.current.set(h, Date.now());
-              const slow = Date.now() - pendingSince.current.get(h) > 180e3;
+              const slow = !!j.why || Date.now() - pendingSince.current.get(h) > 180e3;
               ticksRef.current.set(h, slow ? 'slow' : 'pending'); // slow: replay with bars meanwhile, keep checking
               again = slow ? 10000 : 3000;
-              setTickState((x) => (x.status === 'ok' ? x : { status: slow ? 'timeout' : 'pending', source: j.from || '', name: via, addon: j.addon }));
+              setTickState((x) => (x.status === 'ok' ? x : { status: slow ? 'timeout' : 'pending', source: j.from || '', name: via, addon: j.addon, why: j.why }));
               continue;
             }
             ticksRef.current.set(h, 'none');
-            if (!j.canFetch) setTickState((x) => (x.status === 'ok' ? x : { status: 'none', source: '' }));
+            setTickState((x) => (x.status === 'ok' ? x : { status: 'none', source: '' }));
           }
         }
       } catch { if (alive) again = 10000; }
@@ -823,7 +831,8 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
       }
       if (ind.gex?.on && GEX_FUT.has(rootOf(sym)) && iv < 86400) { // saved levels, stepped where they changed (only up to the replay's time)
         const lvl = (key, color, title, style = 0) => inds.push({ s: line(color, 0, { lineWidth: 1.5, lineStyle: style, lineType: 1, lastValueVisible: true, title }), f: (b) => gexSeries(b, key) });
-        lvl('callWall', c.up, 'Call wall'); lvl('putWall', c.down, 'Put wall'); lvl('flip', '#8b6dff', 'Flip', 2);
+        const etf = gexStore.list.find((p) => ['SPY', 'QQQ', 'IWM'].includes(p.of))?.of, by = etf ? ` (${etf} options)` : '';
+        lvl('callWall', c.up, `Call wall${by}`); lvl('putWall', c.down, 'Put wall'); lvl('flip', '#8b6dff', 'Flip', 2);
       }
       if (ind.volume.on) {
         const vol = chart.addSeries(LW.HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false });
@@ -1513,7 +1522,7 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
   function applyStep(r) {
     if (r.pos !== posRef.current) setPos(r.pos);
     if (r.orders.length !== ordersRef.current.length) setOrders(r.orders);
-    for (const c of r.closed) record(c.closed, c.why === 'stop' ? 'Stopped out' : c.why === 'target' ? 'Target hit' : 'Order filled');
+    for (const c of r.closed) record(c.closed, c.ambiguous ? 'Both touched · stop assumed' : c.why === 'stop' ? 'Stopped out' : c.why === 'target' ? 'Target hit' : 'Order filled');
     if (r.filled.length && !r.closed.length) { const f = r.filled[r.filled.length - 1]; setFlash({ text: `${f.order.side > 0 ? 'Bought' : 'Sold'} ${f.order.qty} @ ${fmtP(f.price)} (${f.order.type})`, good: true, at: Date.now() }); }
   }
   // each new bar the replay shows is checked against the stop and target
@@ -1748,11 +1757,12 @@ export default function ChartStudio({ date, trades: tradesIn, initialSym, onClos
   const progress = rows.length > 1 ? Math.min(100, ((replay.idx + (curSub && Array.isArray(partTicks) && partTicks.length ? curSub / partTicks.length : 0)) / (rows.length - 1)) * 100) : 0;
   const tickLabel = { ok: tickState.name || 'on', pending: `waiting for ${tickState.name || 'your platform'}…`, timeout: `${tickState.name || 'your platform'} is slow — bars meanwhile`, none: 'not available', idle: '…' }[tickState.status] || '…';
   const addonSays = tickState.source === 'atas' ? (tickState.addon ? ` Journal Sync says (${tickState.addon.ago}s ago, ${tickState.addon.symbol}): ${tickState.addon.state}.` : ' Journal Sync hasn’t reported on ticks yet — it needs version 1.5.1 or newer.') : '';
+  const whySays = tickState.why ? ` RoninFlowX says: ${tickState.why}.` : '';
   const tickTitle = tickState.status === 'ok' ? `Replaying tick by tick from ${tickLabel}. Click to replay bar by bar.`
     : tickState.status === 'pending' ? `Asked ${tickState.name || 'your platform'} for this hour’s ticks — its RoninFlow add-on sends them while the platform is open.${addonSays}`
-      : tickState.status === 'timeout' ? `${tickState.name || 'Your platform'} hasn’t sent this hour’s ticks yet — replaying bar by bar meanwhile, and still checking.${addonSays}`
+      : tickState.status === 'timeout' ? `${tickState.name || 'Your platform'} hasn’t sent this hour’s ticks yet — replaying bar by bar meanwhile, and still checking.${addonSays}${whySays}`
         : IS_VIEWER ? 'This shared journal has no ticks saved for this hour — replaying bar by bar.'
-        : 'No tick data for this day. Tick replay needs Databento or Polygon (Settings → Price data), or a platform add-on that sends ticks: ATAS, NinjaTrader, Quantower, MetaTrader 5, cTrader or Sierra Chart (update the add-on). Replaying bar by bar.';
+        : 'No tick data for this day. Tick replay needs RoninFlowX connected to a feed with tick history, Databento or Polygon (Settings → Price data), or a platform add-on that sends ticks: ATAS, NinjaTrader, Quantower, MetaTrader 5, cTrader or Sierra Chart (update the add-on). Replaying bar by bar.';
 
   const placeRef = useRef(place);
   placeRef.current = place;

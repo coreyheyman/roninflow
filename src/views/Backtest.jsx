@@ -7,7 +7,7 @@ import { useStore, navigate, useAccountTrades } from '../store/store';
 import { Seg, Modal, ModalHead, Money, Confirm, AccountPicker, useToast } from '../components/ui';
 import { PnlChart } from '../components/Charts';
 import { GroupStats } from './Review';
-import { summarize, equityCurve, fmtDate, fmtTime12, pfText, maxDrawdown, keyOf, fmtMoney, uid } from '../lib/stats';
+import { closeDay, summarize, equityCurve, fmtDate, fmtTime12, pfText, maxDrawdown, keyOf, fmtMoney, uid } from '../lib/stats';
 import { roninScore } from '../lib/roninScore';
 import { tradeBlockers } from '../lib/playbook';
 import { AutoList, AutoEditor } from './AutoBacktest';
@@ -265,7 +265,7 @@ function WhatIf() {
   const setRules = (p) => setSetting('whatIf', { ...rules, ...p });
   const [period, setPeriod] = useState(90);
   const [showRemoved, setShowRemoved] = useState(false);
-  const trades = useMemo(() => { const from = period >= 100000 ? '' : keyOf(new Date(Date.now() - period * 86400e3)); return all.filter((t) => String(t.entry).slice(0, 10) >= from); }, [all, period]);
+  const trades = useMemo(() => { const from = period >= 100000 ? '' : keyOf(new Date(Date.now() - period * 86400e3)); return all.filter((t) => closeDay(t) >= from); }, [all, period]);
   const res = useMemo(() => runWhatIf(trades, rules, { blockersOf: tradeBlockers }), [trades, JSON.stringify(rules)]); // eslint-disable-line react-hooks/exhaustive-deps
   const on = activeRules(rules);
   const acct = state.accounts.find((a) => a.id === state.settings.account);
@@ -370,7 +370,7 @@ function WhatIf() {
                             <thead><tr><th>Day</th><th>Time</th><th>Symbol</th><th>Side</th><th>P&L</th><th>Why</th></tr></thead>
                             <tbody>
                               {[...res.removed].sort((x, y) => String(y.trade.entry).localeCompare(String(x.trade.entry))).slice(0, 300).map(({ trade: t, rule }) => (
-                                <tr key={t.id} onClick={() => navigate(`diary/${String(t.entry).slice(0, 10)}`)}>
+                                <tr key={t.id} onClick={() => navigate(`diary/${closeDay(t)}`)}>
                                   <td>{fmtDate(t.entry)}</td><td className="muted">{fmtTime12(t.entry)}</td><td>{t.symbol}</td><td>{t.direction}</td><td><Money v={t.pnl} colored /></td><td className="muted">{RULE_LABEL[rule]}</td>
                                 </tr>
                               ))}

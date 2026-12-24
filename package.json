@@ -1,6 +1,6 @@
 {
   "name": "roninflow",
-  "version": "2.4.1",
+  "version": "2.5.0",
   "description": "Free, open-source, self-hosted trading journal with live platform sync, reviews, risk tiers and an AI coach.",
   "license": "MIT",
   "homepage": "https://github.com/coreyheyman/roninflow",
@@ -43,6 +43,6 @@
     "oxlint": "^1.90.0",
     "postcss": "^8.5.32",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.3.6"
+    "vite": "8.3.7"
   }
 }

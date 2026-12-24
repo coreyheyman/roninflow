@@ -1,9 +1,14 @@
+import { undoImport, rememberImport } from '../lib/undoImport';
+import { versioned } from '../lib/playbookRecord';
+import { writeDiary } from '../lib/diaryRecord';
+import { moveShot as moveShotOf, shotKey, stampPlan } from '../lib/tradeRecord';
+import { payoutStep } from '../lib/accountStats';
 import { mergeStates } from '../lib/mergeState';
 import { reviewPart, shareTargets, linkedTrades, backfillReviews } from '../lib/linkedTrades';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { initialState } from '../data/seed';
 import { DEMO_ACCOUNT, demoTrades } from '../data/demo';
-import { uid, computePnl, setCurrency, setHomeTimeZone } from '../lib/stats';
+import { uid, computePnl, setCurrency, setHomeTimeZone, todayKey } from '../lib/stats';
 import { setLanguage } from '../lib/i18n';
 import { applyAtasBatch, groupAtasTrades } from '../lib/atasSync';
 import { applyTheme, findTheme } from '../lib/themes';
@@ -215,7 +220,9 @@ export function StoreProvider({ children }) {
           if (remote?.state) {
             applyRemote(remote.state, remote.version);
             if (base) {
-              const merged = normalize(mergeStates(base, snap, srv.current.base));
+              const clashes = [];
+              const merged = normalize(mergeStates(base, snap, srv.current.base, clashes));
+              if (clashes.length) setStorage((x) => ({ ...x, clashes: [...clashes.map((c) => ({ ...c, at: new Date().toISOString() })), ...(x.clashes || [])].slice(0, 20) }));
               if (JSON.stringify(merged) !== srv.current.lastJson) { stateRef.current = merged; setState(merged); }
             }
           }
@@ -343,7 +350,7 @@ export function StoreProvider({ children }) {
       updateTrade: (id, patch) => update((s) => {
         const src = s.trades.find((x) => x.id === id);
         if (!src) return s;
-        const p = typeof patch === 'function' ? patch(src) : patch;
+        const p = stampPlan(src, typeof patch === 'function' ? patch(src) : patch);
         const share = reviewPart(p);
         const targets = Object.keys(share).length ? shareTargets(s.settings.reviewSync, s.accounts, src.accountId) : [];
         const copies = new Set(linkedTrades(src, s.trades, targets).map((x) => x.id));
@@ -352,14 +359,18 @@ export function StoreProvider({ children }) {
       /** Copy existing reviews onto linked trades (fills gaps only, never overwrites). */
       backfillReviews: () => update((s) => { const r = backfillReviews(s.trades, s.accounts, s.settings.reviewSync); return r.changed ? { ...s, trades: r.trades } : s; }),
       /** Atomic import: create accounts, optionally clear a date range per account, add trades. */
-      importBatch: ({ newAccounts = [], trades = [], removeIds = [], note }) =>
+      importBatch: ({ newAccounts = [], trades = [], removeIds = [], matched = [], ranges = [], note }) =>
         update((s) => {
           const rm = new Set(removeIds);
           const kept = s.trades.filter((t) => !rm.has(t.id));
+          const taken = s.trades.filter((t) => rm.has(t.id));
           const added = trades.map((t) => ({ id: uid('t'), tags: [], notes: '', rating: 0, reviewed: false, screenshots: [], strategyId: null, ...t }));
           const notif = note ? [{ id: uid('n'), title: note.title, body: note.body, date: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19), read: false, link: '#/journal/inbox' }] : [];
-          return { ...s, accounts: [...s.accounts, ...newAccounts], trades: [...added, ...kept], notifications: [...notif, ...s.notifications] };
+          // an import that changed nothing leaves the list as it is
+          const log = added.length || taken.length ? { lastImport: null, imports: rememberImport(s, { id: uid('im'), at: new Date().toISOString(), title: note?.title || 'Import', added: added.map((t) => t.id), replaced: taken, matched, ranges, accounts: newAccounts.map((a) => a.id) }) } : {};
+          return { ...s, ...log, accounts: [...s.accounts, ...newAccounts], trades: [...added, ...kept], notifications: [...notif, ...s.notifications] };
         }),
+      undoImport: (id) => update((s) => undoImport(s, id)),
       deleteTrades: (ids) => update((s) => ({ ...s, trades: s.trades.filter((t) => !ids.includes(t.id)) })),
       addTag: (tag) => update((s) => (s.tags.includes(tag) ? s : { ...s, tags: [...s.tags, tag] })),
       /** Replace your tag list or edge-blocker list; `renames` ({ old: new }) carry over onto past trades. */
@@ -380,18 +391,22 @@ export function StoreProvider({ children }) {
       deleteAccount: (id) => update((s) => ({ ...s, accounts: s.accounts.filter((a) => a.id !== id), trades: s.trades.filter((t) => t.accountId !== id) })),
       // payouts
       addPayout: (p) => update((s) => ({ ...s, payouts: [{ id: uid('p'), status: 'Paid', ...p }, ...(s.payouts || [])] })),
+      /** Move a payout to Pending, Paid or Rejected, dating the step. */
+      setPayoutStatus: (id, status) => update((s) => ({ ...s, payouts: (s.payouts || []).map((x) => (x.id === id ? { ...x, ...payoutStep(x, status, todayKey()) } : x)) })),
       updatePayout: (id, patch) => update((s) => ({ ...s, payouts: (s.payouts || []).map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
       deletePayout: (id) => update((s) => ({ ...s, payouts: (s.payouts || []).filter((x) => x.id !== id) })),
       // strategies
       saveStrategy: (st) =>
         update((s) => {
           const exists = s.strategies.some((x) => x.id === st.id);
-          const item = { ...st, updatedAt: new Date().toISOString() };
+          const item = { ...versioned(s.strategies.find((x) => x.id === st.id), st), updatedAt: new Date().toISOString() };
           return { ...s, strategies: exists ? s.strategies.map((x) => (x.id === st.id ? item : x)) : [...s.strategies, { ...item, id: uid('st'), createdAt: item.updatedAt }] };
         }),
       deleteStrategy: (id) => update((s) => ({ ...s, strategies: s.strategies.filter((x) => x.id !== id), trades: s.trades.map((t) => (t.strategyId === id ? { ...t, strategyId: null } : t)) })),
       // diary
-      saveDiary: (date, patch) => update((s) => ({ ...s, diary: { ...s.diary, [date]: { ...(s.diary[date] || {}), ...patch } } })),
+      saveDiary: (date, patch) => update((s) => ({ ...s, diary: { ...s.diary, [date]: writeDiary(s.diary[date], patch) } })),
+      /** File a screenshot on another trade, without copying it. */
+      moveShot: (fromId, toId, shot) => update((s) => ({ ...s, trades: moveShotOf(s.trades, fromId, toId, shotKey(shot)) })),
       // periodic reviews (weekly / monthly / quarterly / yearly), keyed "weekly:2026-11-02"
       saveCoachReview: (key, val) => update((s) => ({ ...s, coachReviews: { ...(s.coachReviews || {}), [key]: val } })),
       saveReview: (key, patch) => update((s) => {

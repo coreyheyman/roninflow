@@ -14,10 +14,14 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { dayWindow } from './candles.js';
 import { execFile } from 'node:child_process';
+import { cleanImage } from './imageClean.js';
 
 // ---------- what a shared journal may contain ----------
 const TOP = ['version', 'trades', 'accounts', 'strategies', 'diary', 'reviews', 'coachReviews', 'tags', 'settings'];
-const TRADE = ['id', 'accountId', 'symbol', 'direction', 'entry', 'exit', 'qty', 'entryPrice', 'exitPrice', 'fees', 'pnl', 'manualPnl', 'tags', 'strategyId', 'notes', 'rating', 'reviewed', 'screenshots', 'blockers', 'fills'];
+const TRADE = ['id', 'accountId', 'symbol', 'direction', 'entry', 'exit', 'qty', 'entryPrice', 'exitPrice', 'fees', 'pnl', 'manualPnl', 'tags', 'strategyId', 'notes', 'rating', 'reviewed', 'screenshots', 'blockers', 'fills', 'thesis', 'invalidation', 'ruleCheck', 'decisions'];
+const DIARY = ['notes', 'pre', 'post', 'mood', 'moodAfter', 'execution', 'images', 'missed', 'held'];
+const IMAGE = ['id', 'caption', 'size', 'addedAt'];
+const REVIEW = ['answers', 'completedAt', 'updatedAt', 'goal'];
 const ACCOUNT = ['initial', 'profitTarget', 'maxDrawdown', 'ddType', 'ddLock', 'dailyLossLimit', 'market', 'phase', 'plan', 'status', 'createdAt'];
 const SETTINGS = ['acctLimits', 'chartColors', 'currency', 'dashLayouts', 'dashboards', 'dashboardWidgets', 'dashView', 'diaryChart', 'ecView', 'execTf', 'hideBreached', 'playbook', 'privacy', 'reviewChart', 'risk', 'riskProfiles', 'theme', 'migrations', 'timeZone', 'homeTimeZone'];
 const FILL = ['time', 'price', 'qty', 'side', 'type'];
@@ -38,10 +42,37 @@ export function periodStart(key) {
 
 const addDays = (key, n) => { const d = new Date(`${key}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
+/** A trade screenshot as it may leave: the picture as you see it. The untouched original under a drawing stays here. */
+const shotOut = (x) => (typeof x === 'string' ? x : x?.src || null);
+/** Every text in a value, changed by `fn` (dates, ids and picture links are left alone by the callers' patterns). */
+const mapText = (v, fn) => (typeof v === 'string' ? fn(v) : Array.isArray(v) ? v.map((x) => mapText(x, fn)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapText(x, fn)])) : v);
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const MONEY_TEXT = /(?:[-+−–]\s?)?(?:US|C|A|NZ|HK|S|R)?[$€£¥₹]\s?\d[\d,.]*\s?[kKmM]?\b|\b\d[\d,.]*\s?(?:dollars|bucks|usd|eur|gbp)\b/gi;
+
+/**
+ * Amounts nobody can work back: every dollar figure is put on one scale where your biggest win or loss is 100, sizes
+ * become 1 contract, and amounts written in your notes are blanked. Win rate, ratios and the curve's shape stay true.
+ */
+function hideAmounts(out) {
+  const top = Math.max(1, ...out.trades.map((t) => Math.abs(Number(t.pnl) || 0))), k = 100 / top;
+  const m = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? v : Math.round(Number(v) * k * 100) / 100);
+  out.trades = out.trades.map((t) => ({ ...t, pnl: m(t.pnl), fees: m(t.fees), qty: 1, fills: undefined, manualPnl: true }));
+  out.accounts = out.accounts.map((a) => ({ ...a, initial: m(a.initial), profitTarget: m(a.profitTarget), maxDrawdown: m(a.maxDrawdown), dailyLossLimit: m(a.dailyLossLimit) }));
+  const plan = (p) => p && { ...p, damageDD: m(p.damageDD), riskOffDD: m(p.riskOffDD), tiers: p.tiers?.map((t) => ({ ...t, dailyLL: m(t.dailyLL), riskMin: m(t.riskMin), riskMax: m(t.riskMax), capDD: m(t.capDD), note: '' })) };
+  if (out.settings.risk) out.settings.risk = plan(out.settings.risk);
+  if (out.settings.riskProfiles) out.settings.riskProfiles = out.settings.riskProfiles.map((p, i) => ({ id: p.id, name: `Profile ${i + 1}`, maxDD: m(p.maxDD), plan: plan(p.plan) }));
+  if (out.settings.riskByAccount) out.settings.riskByAccount = Object.fromEntries(Object.entries(out.settings.riskByAccount).map(([id, v]) => [id, v?.tiers ? plan(v) : v]));
+  out.settings.acctLimits = undefined;
+  out.diary = Object.fromEntries(Object.entries(out.diary || {}).map(([d, e]) => [d, e?.pre ? { ...e, pre: { ...e.pre, maxLoss: m(e.pre.maxLoss) } } : e]));
+  out.reviews = Object.fromEntries(Object.entries(out.reviews || {}).map(([key, v]) => [key, v?.goal?.kind === 'dayLoss' ? { ...v, goal: { ...v.goal, target: m(v.goal.target) } } : v]));
+  out.settings.currency = undefined;
+  return mapText(out, (t) => (/^\/api\/|^img_|^data:/.test(t) ? t : t.replace(MONEY_TEXT, '•••')));
+}
+
 /**
  * The view-only copy of a journal.
  *   scope: { kind: 'all' } | { kind: 'page', route, label, from?, to? }  (from/to: YYYY-MM-DD, for pages with dates)
- *   opts:  { hideMoney }  — show the journal with dollar amounts hidden
+ *   opts:  { hideMoney, noNotes, noShots } — leave real amounts, what you wrote, or your pictures out of the copy
  */
 export function sanitizeState(state, scope = { kind: 'all' }, opts = {}) {
   const s = state || {};
@@ -51,7 +82,11 @@ export function sanitizeState(state, scope = { kind: 'all' }, opts = {}) {
   const out = {};
   for (const k of TOP) if (s[k] !== undefined) out[k] = clone(s[k]);
   out.accounts = (s.accounts || []).map((a) => ({ ...pick(a, ACCOUNT), id: alias.get(a.id), name: alias.get(a.id) }));
-  out.trades = (s.trades || []).map((t) => ({ ...pick(t, TRADE), accountId: mapId(t.accountId), fills: Array.isArray(t.fills) ? t.fills.map((f) => pick(f, FILL)) : undefined }));
+  out.trades = (s.trades || []).map((t) => ({ ...pick(t, TRADE), accountId: mapId(t.accountId), fills: Array.isArray(t.fills) ? t.fills.map((f) => pick(f, FILL)) : undefined,
+    screenshots: opts.noShots ? [] : (t.screenshots || []).map(shotOut).filter(Boolean) }));
+  out.diary = Object.fromEntries(Object.entries(s.diary || {}).map(([d, e]) => [d, { ...pick(clone(e) || {}, DIARY), images: opts.noShots ? [] : (Array.isArray(e?.images) ? e.images : []).map((x) => pick(x, IMAGE)) }]));
+  out.reviews = Object.fromEntries(Object.entries(s.reviews || {}).map(([k, v]) => [k, pick(clone(v) || {}, REVIEW)]));
+  out.strategies = (out.strategies || []).map(({ media, ...x }) => ({ ...x, media: opts.noShots ? [] : media || [] }));
   const st = s.settings || {};
   out.settings = {
     ...pick(clone(st), SETTINGS),
@@ -66,13 +101,37 @@ export function sanitizeState(state, scope = { kind: 'all' }, opts = {}) {
   if (scope.kind === 'page' && scope.from && scope.to) {
     const lo = scope.from, hi = scope.to, tlo = addDays(lo, -1), thi = addDays(hi, 1);
     const day = (iso) => String(iso || '').slice(0, 10);
-    out.trades = out.trades.filter((t) => day(t.entry) >= tlo && day(t.entry) <= thi);
+    out.trades = out.trades.filter((t) => day(t.exit || t.entry) >= tlo && day(t.exit || t.entry) <= thi);
     out.diary = Object.fromEntries(Object.entries(out.diary || {}).filter(([d]) => d >= lo && d <= hi));
     const inPeriod = ([k]) => { const p = periodStart(k); return p && p >= lo && p <= hi; };
     out.reviews = Object.fromEntries(Object.entries(out.reviews || {}).filter(inPeriod));
     out.coachReviews = Object.fromEntries(Object.entries(out.coachReviews || {}).filter(inPeriod));
   }
-  return out;
+  if (opts.noNotes) {
+    out.trades = out.trades.map((t) => ({ ...t, notes: '', thesis: undefined, invalidation: undefined, decisions: undefined }));
+    out.diary = Object.fromEntries(Object.entries(out.diary).map(([d, e]) => [d, { ...pick(e, ['mood', 'moodAfter', 'execution', 'images']), images: e.images.map((x) => ({ ...x, caption: '' })), ...(e.pre ? { pre: pick(e.pre, ['mood', 'sleep', 'focus', 'regime', 'at']) } : {}) }]));
+    out.reviews = {}; out.coachReviews = {};
+  }
+  // account numbers and names written in notes, tags or captions become the same "Account 1" as everywhere else
+  const names = (s.accounts || []).flatMap((a) => [a.id, a.name].filter((n) => typeof n === 'string' && n.trim().length >= 4).map((n) => [n.trim(), alias.get(a.id)])).sort((a, b) => b[0].length - a[0].length);
+  let safe = out;
+  if (names.length) {
+    const to = new Map(names.map(([n, x]) => [n.toLowerCase(), x])), re = new RegExp(`(?<![A-Za-z0-9])(?:${[...to.keys()].map(esc).join('|')})(?![A-Za-z0-9])`, 'gi');
+    safe = mapText(out, (t) => (/^\/api\/|^img_|^data:/.test(t) ? t : t.replace(re, (m) => to.get(m.toLowerCase()) || 'Account')));
+  }
+  return opts.hideMoney ? hideAmounts(safe) : safe;
+}
+
+/** What a shared copy holds, counted, with anything that still looks private, so you can check it before it leaves. */
+export function shareReport(data) {
+  const text = [];
+  const add = (where, v) => { if (typeof v === 'string' && v.replace(/<[^>]+>/g, '').trim()) text.push({ where, text: v.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() }); };
+  for (const t of data.trades || []) { const w = `Trade ${String(t.entry).slice(0, 16).replace('T', ' ')} ${t.symbol}`; add(w, t.notes); add(w, t.thesis); add(w, t.invalidation); for (const d of t.decisions || []) add(w, d.text); }
+  for (const [d, e] of Object.entries(data.diary || {})) { add(`Diary ${d}`, e.notes); for (const v of Object.values(e.post || {})) add(`Diary ${d}`, v); for (const k of ['goal', 'levels', 'news', 'bias']) add(`Diary ${d}`, e.pre?.[k]); for (const v of Object.values(e.held || {})) add(`Diary ${d}`, v); }
+  for (const [k, v] of Object.entries(data.reviews || {})) for (const a of Object.values(v.answers || {})) add(`Review ${k.split(':').pop()}`, a);
+  const LOOK = [['an email address', /[\w.+-]+@[\w-]+\.[\w.]{2,}/], ['a phone number', /(?<![\d.])\+?\d{0,2}[\s-]?\(?\d{3}\)?[\s-]\d{3}[\s-]\d{4}(?!\d)/], ['a long number, like an account number', /(?<![\d.,])\d{7,}(?![\d.,])/], ['a web link', /https?:\/\/\S+/i], ['the word password', /\b(password|passcode|api key|login)\b/i]];
+  const found = text.flatMap((x) => LOOK.filter(([, re]) => re.test(x.text)).map(([what]) => ({ where: x.where, what })));
+  return { trades: (data.trades || []).length, days: Object.keys(data.diary || {}).length, notes: text.length, reviews: Object.keys(data.reviews || {}).length, pictures: [...imageIds(data)].slice(0, 200), pictureCount: imageIds(data).size, found: found.slice(0, 30), foundCount: found.length };
 }
 
 // ---------- links ----------
@@ -93,14 +152,14 @@ export function createShareStore(dataDir) {
   return {
     list: () => read().links,
     get: (token) => read().links.find((l) => l.token === token) || null,
-    create({ scope, label, expiresInDays, hideMoney }) {
+    create({ scope, label, expiresInDays, hideMoney, noNotes, noShots }) {
       const j = read();
       const days = Number(expiresInDays) || 0;
       const link = {
         token: crypto.randomBytes(18).toString('base64url'),
         scope: cleanScope(scope),
         label: String(label || '').slice(0, 80),
-        hideMoney: !!hideMoney,
+        hideMoney: !!hideMoney, noNotes: !!noNotes, noShots: !!noShots,
         createdAt: new Date().toISOString(),
         expiresAt: days > 0 ? new Date(Date.now() + days * 86400000).toISOString() : null,
         revoked: false, views: 0, lastViewAt: null,
@@ -183,7 +242,9 @@ export function sendShareImage(res, imgDir, data, id) {
   res.setHeader('Content-Type', IMG_EXT[path.extname(f)] || 'application/octet-stream');
   res.setHeader('Cache-Control', 'private, max-age=3600');
   res.setHeader('X-Robots-Tag', 'noindex');
-  return fs.createReadStream(f).pipe(res);
+  const clean = cleanImage(fs.readFileSync(f));
+  if (!clean) { res.statusCode = 404; return res.end(); }
+  return res.end(clean);
 }
 /** Images embedded in a snapshot file as data URLs (up to `budget` bytes in all). */
 export function embedImages(imgDir, data, budget = 40e6) {
@@ -193,8 +254,10 @@ export function embedImages(imgDir, data, budget = 40e6) {
     if (!f) continue;
     const size = fs.statSync(f).size;
     if (used + size > budget) continue;
+    const clean = cleanImage(fs.readFileSync(f));
+    if (!clean) continue;
     used += size;
-    out[id] = `data:${IMG_EXT[path.extname(f)]};base64,${fs.readFileSync(f).toString('base64')}`;
+    out[id] = `data:${IMG_EXT[path.extname(f)]};base64,${clean.toString('base64')}`;
   }
   return out;
 }
@@ -331,16 +394,17 @@ export function createShareHandler({ dataDir, distDir, port, readState, candles 
   const meta = (link, extra = {}) => ({ token: link?.token, scope: link?.scope || { kind: 'all' }, label: link?.label || '', hideMoney: !!link?.hideMoney, createdAt: link?.createdAt || new Date().toISOString(), ...extra });
 
   const imgDir = path.join(dataDir, 'images');
+  const optsOf = (x) => ({ hideMoney: !!x.hideMoney, noNotes: !!x.noNotes, noShots: !!x.noShots });
   /** Public: the shared view's data (…/state) and its screenshots (…/image/<id>). */
   async function publicApi(req, res) {
     const [, , , token, what, id] = req.url.split('?')[0].split('/');
     const link = tokenOk(token) ? store.get(token) : null;
     if (!isLive(link)) return send(res, 404, { error: link?.revoked ? 'revoked' : link ? 'expired' : 'not_found' });
-    if (what === 'image') return sendShareImage(res, imgDir, sanitizeState(readState(), link.scope, { hideMoney: link.hideMoney }), id);
-    if (what === 'candles' || what === 'lib' || what === 'ticks') return sendShareChart(res, candles, sanitizeState(readState(), link.scope, { hideMoney: link.hideMoney }), what, req.url);
+    if (what === 'image') return sendShareImage(res, imgDir, sanitizeState(readState(), link.scope, optsOf(link)), id);
+    if (what === 'candles' || what === 'lib' || what === 'ticks') return sendShareChart(res, candles, sanitizeState(readState(), link.scope, optsOf(link)), what, req.url);
     store.viewed(token);
     const by = readState()?.user?.name;
-    return send(res, 200, { meta: meta(link, { sharedBy: by ? String(by).split(/\s+/)[0] : '' }), state: sanitizeState(readState(), link.scope, { hideMoney: link.hideMoney }) }, { 'X-Robots-Tag': 'noindex' });
+    return send(res, 200, { meta: meta(link, { sharedBy: by ? String(by).split(/\s+/)[0] : '' }), state: sanitizeState(readState(), link.scope, optsOf(link)) }, { 'X-Robots-Tag': 'noindex' });
   }
 
   /** Signed-in owner: manage links, Funnel, snapshots. */
@@ -351,11 +415,12 @@ export function createShareHandler({ dataDir, distDir, port, readState, candles 
       if (req.method === 'GET' && parts.length === 2) return send(res, 200, { links: store.list(), funnel: await funnelInfo(port) });
       if (req.method === 'POST' && parts.length === 2) { const b = await readBody(req); return send(res, 200, { link: store.create(b) }); }
       if (req.method === 'POST' && parts[2] === 'funnel') return send(res, 200, await enableFunnel(port));
+      if (req.method === 'POST' && parts[2] === 'preview') { const b = await readBody(req); return send(res, 200, shareReport(sanitizeState(readState(), cleanScope(b.scope), optsOf(b)))); }
       if (req.method === 'POST' && parts[2] === 'snapshot') {
         const b = await readBody(req);
         const scope = cleanScope(b.scope);
         const by = readState()?.user?.name;
-        const data = sanitizeState(readState(), scope, { hideMoney: !!b.hideMoney });
+        const data = sanitizeState(readState(), scope, optsOf(b));
         const charts = b.charts === false ? {} : await embedCharts(candles, data, scope, typeof b.tz === 'string' ? b.tz : 'UTC');
         const ticks = b.charts === false || b.ticks === false ? {} : embedTicks(candles, data, typeof b.tz === 'string' ? b.tz : 'UTC');
         let chartLib = null;

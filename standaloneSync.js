@@ -39,9 +39,14 @@ function files(dir) {
   return list;
 }
 
+/** Count a field both journals changed, and keep both versions so you can pick one. */
+function note(report,path,left,right) {
+  report.conflicts++;
+  if (report.list && report.list.length<100) report.list.push({path,left,right});
+}
 // Keep the existing copy on each side of a simultaneous edit. Other independent
 // fields can still converge. Never propagate a journal record deletion automatically.
-function fields(base, left, right, report, key='') {
+function fields(base, left, right, report, key='', path=[]) {
   if (same(left,right)) return [left,right,left];
   if (same(left,base)) return [right,right,right];
   if (same(right,base)) return [left,left,left];
@@ -49,7 +54,7 @@ function fields(base, left, right, report, key='') {
     const l={},r={},next={};
     for (const k of new Set([...Object.keys(left),...Object.keys(right)])) {
       if (['__proto__','prototype','constructor'].includes(k)) continue;
-      [l[k],r[k],next[k]]=fields(base?.[k],left[k],right[k],report,k);
+      [l[k],r[k],next[k]]=fields(base?.[k],left[k],right[k],report,k,[...path,k]);
     }
     return [l,r,next];
   }
@@ -58,7 +63,7 @@ function fields(base, left, right, report, key='') {
     const entries = new Map(left.map(x=>[byId(x),x]));
     for (const item of right) {
       if (entries.has(byId(item)) && !same(entries.get(byId(item)),item)) {
-        report.conflicts++; return [left,right,base];
+        note(report,path,left,right); return [left,right,base];
       }
       entries.set(byId(item),item);
     }
@@ -68,12 +73,12 @@ function fields(base, left, right, report, key='') {
   if (base===undefined && (!left || !right) && typeof left!=='number' && typeof right!=='number') {
     const v=left || right; return [v,v,v];
   }
-  report.conflicts++;
+  note(report,path,left,right);
   return [left,right,base];
 }
 
 export function reconcile(local, remote, prior = {}) {
-  const report={conflicts:0}, base={}, left={...local}, right={...remote};
+  const report={conflicts:0,list:[]}, base={}, left={...local}, right={...remote};
   const unique = list => {
     const byId = new Map();
     for (const row of list) {
@@ -121,7 +126,7 @@ export function reconcile(local, remote, prior = {}) {
         next.set(id,l||r);
       } else {
         if (trades && l.accountId!==r.accountId) throw Error('Journal account mismatch');
-        const [x,y,z]=fields(old.get(id),l,r,report);
+        const [x,y,z]=fields(old.get(id),l,r,report,'',[key,id]);
         a.set(id,x); b.set(id,y); next.set(id,z);
       }
     }
@@ -148,23 +153,52 @@ export function reconcile(local, remote, prior = {}) {
   return {left,right,base,report};
 }
 
+/**
+ * Settle one conflict: tell the next sync which side already had the agreed value, so the other side's change wins.
+ * `side` is 'left' (the built-in journal) or 'right' (the standalone one). Returns the prior state to save.
+ */
+export function settle(prior, item, side) {
+  const [key,id,...rest]=item.path, rows=new Map(prior[key] || []), agreed=side==='left' ? item.right : item.left;
+  const put=(row,p)=>{
+    if (!p.length) return agreed;
+    const copy=object(row) ? {...row} : {};
+    copy[p[0]]=put(copy[p[0]],p.slice(1));
+    return copy;
+  };
+  rows.set(id,put(rows.get(id),rest));
+  return {...prior,[key]:[...rows]};
+}
+const KEEP=8;
+
 export function standaloneSync(dir,data,notify) {
   let config=null, busy=false, previous='', retry=false;
+  const state={on:false,status:'Off',okAt:null,lastTry:null,conflicts:[],missing:0};
+  const say=notify;
+  notify=message=>{state.status=message;say(message);};
+  const syncDir=path.join(dir,'sync');
+  const priorFile=folder=>path.join(syncDir,digest(folder)+'.json');
+  /** Both journals as they were before a sync changed them, so any sync can be undone. The newest few are kept. */
+  const snapshot=(local,peer)=>{
+    const at=new Date().toISOString().replace(/[:.]/g,'-');
+    atomic(path.join(syncDir,'before-'+at+'.json'),JSON.stringify({at:new Date().toISOString(),local,standalone:peer}));
+    const list=fs.readdirSync(syncDir).filter(f=>/^before-[\dTZ-]+\.json$/.test(f)).sort();
+    for (const f of list.slice(0,-KEEP)) fs.rmSync(path.join(syncDir,f),{force:true});
+  };
   const tick=async()=>{
     const pair=config;
     if (busy || !pair) return;
-    busy=true;
+    busy=true; state.lastTry=new Date().toISOString();
     try {
-      const snapshot=data.current();
-      if (!snapshot.json) return notify('Open the built-in journal to initialize it');
+      const current=data.current();
+      if (!current.json) return notify('Open the built-in journal to initialize it');
       const peerFile=path.join(pair.folder,'journal.json');
-      const signature=snapshot.version+'|'+fs.statSync(peerFile).mtimeMs;
-      if (signature===previous && !retry) return;
+      const signature=current.version+'|'+fs.statSync(peerFile).mtimeMs;
+      if (signature===previous && !retry) { state.okAt=state.lastTry; return; }
       const peer=JSON.parse(fs.readFileSync(peerFile,'utf8'));
       if (!peer.state?.trades || !peer.savedAt) throw Error('Standalone journal unavailable');
-      const file=path.join(dir,'sync',digest(pair.folder)+'.json');
+      const file=priorFile(pair.folder);
       const prior=fs.existsSync(file) ? JSON.parse(fs.readFileSync(file,'utf8')) : {};
-      const local=JSON.parse(snapshot.json);
+      const local=JSON.parse(current.json);
       const nativeImages=data.imageDir, peerImages=path.join(pair.folder,'images');
       const a=files(nativeImages), b=files(peerImages);
       // Both folder watchers can import the same capture under different IDs.
@@ -192,7 +226,8 @@ export function standaloneSync(dir,data,notify) {
         a.set(id,{file:dest,ext:f.ext});
       }
       for (const id of imageIds(right)) if (!b.has(id) && a.has(id)) pending.push(id);
-      if (pair!==config || snapshot.version!==data.current().version) return;
+      if (pair!==config || current.version!==data.current().version) return;
+      if (!same(local,left) || !same(peer.state,right)) snapshot(local,peer.state);
       const push=!same(peer.state,right) || pending.length;
       if (push) {
         const request=async(p,opts={})=>{
@@ -210,21 +245,41 @@ export function standaloneSync(dir,data,notify) {
           const f=a.get(id);
           await request('/api/data/images/'+id,{method:'PUT',headers:{'Content-Type':mime[f.ext]},body:fs.readFileSync(f.file)});
         }
-        if (pair!==config || snapshot.version!==data.current().version) return;
+        if (pair!==config || current.version!==data.current().version) return;
         if (!same(peer.state,right))
           await request('/api/data/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({state:right,baseVersion:peer.version})});
       }
-      if (pair!==config || snapshot.version!==data.current().version) return;
-      if (!same(local,left) && !data.commit(left,snapshot.version)) return;
+      if (pair!==config || current.version!==data.current().version) return;
+      if (!same(local,left) && !data.commit(left,current.version)) return;
       if (!same(base,prior)) atomic(file,JSON.stringify(base));
       previous=signature; retry=!!missing;
+      state.okAt=new Date().toISOString(); state.missing=missing;
+      state.conflicts=report.list.map((c,i)=>({...c,id:i,name:nameOf(c.path,left)}));
       notify(report.conflicts ? report.conflicts+' conflicting fields kept separately' :
         missing ? missing+' images missing from both copies' : 'Up to date');
     } catch { retry=true; notify('Waiting for standalone journal · local saves continue'); }
     finally { busy=false; }
   };
-  return {tick,configure({folder,url,enabled}) {
-    config=null; previous='';
+  /** What a conflict is about, in words. */
+  const nameOf=([key,id,...rest],s)=>{
+    const t=key==='trades' && s.trades.find(x=>x.id===id);
+    return (t ? `${t.symbol} ${t.direction || ''} ${String(t.entry || '').slice(0,16).replace('T',' ')}` : key==='diary' ? 'Diary '+id : key==='reviews' ? 'Review '+String(id).split(':').pop() : 'Notebook')+' · '+(rest.join(' › ') || 'entry');
+  };
+  return {tick,
+    status:()=>({...state,snapshots:fs.existsSync(syncDir) ? fs.readdirSync(syncDir).filter(f=>/^before-[\dTZ-]+\.json$/.test(f)).sort().reverse() : []}),
+    /** Keep one side of a conflict in both journals. */
+    async resolve(id,side) {
+      const item=state.conflicts.find(c=>c.id===id);
+      if (!config || !item || !['left','right'].includes(side)) return {ok:false,error:'That conflict is no longer open.'};
+      if (busy) return {ok:false,error:'A sync is running. Try again in a moment.'};
+      const file=priorFile(config.folder);
+      if (!fs.existsSync(file)) return {ok:false,error:'Sync once before choosing.'};
+      atomic(file,JSON.stringify(settle(JSON.parse(fs.readFileSync(file,'utf8')),item,side)));
+      previous=''; await tick();
+      return {ok:!state.conflicts.some(c=>same(c.path,item.path)),error:'Not settled yet. The standalone journal has to be running.'};
+    },
+    configure({folder,url,enabled}) {
+    config=null; previous=''; state.on=!!enabled; state.conflicts=[]; state.okAt=null;
     if (!enabled) return notify('Off');
     if (!folder || path.resolve(folder)===path.resolve(dir)) return notify('Standalone folder unavailable');
     const parsed=URL.parse(url);

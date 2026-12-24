@@ -1,7 +1,7 @@
 // Macro → Daily Check: today's macro regime from five forces (growth, inflation, liquidity, policy, stress), the
 // playbook that usually goes with it, the markets that should confirm it, and how this week's releases could move it.
 // A rules-based read of public data — context for your trading, not a signal and not financial advice.
-import { stats, valueAt, freqOf, isoDay } from './fredSeries';
+import { stats, valueAt, freqOf, isoDay } from './fredSeries.js';
 
 const DAY = 86400000;
 export const FORCES = [
@@ -139,20 +139,38 @@ const PHRASE = {
 /** the playbook's "if" lines: the regime's defining forces first, each ticked when it holds today */
 export function conditions(regime, dirs) {
   const order = [...Object.keys(regime.key), ...Object.keys(regime.full).filter((k) => !(k in regime.key) && !Array.isArray(regime.full[k]))];
-  return order.slice(0, 3).map((k) => { const w = regime.full[k] || regime.key[k]; const want = Array.isArray(w) ? w[0] : w; return { k, text: PHRASE[k][want], ok: matches(w, dirs[k]) }; });
+  return order.slice(0, 3).map((k) => { const w = regime.full[k] || regime.key[k]; const want = Array.isArray(w) ? w[0] : w; return { k, text: PHRASE[k][want], ok: dirs[k] ? matches(w, dirs[k]) : null }; });
 }
 
-/** the whole read from loaded series: { forces, today: {dirs, regime, aligned}, lastWeek } */
-export function readRegime(series) {
-  const latest = FORCES.map((f) => series[f.id]?.obs?.[series[f.id].obs.length - 1]?.[0]).filter(Boolean).sort().pop();
+/** The whole read from loaded series: { forces, today: {dirs, regime, aligned}, lastWeek, missing, asOf }.
+ *  `then`: the same series as they stood a week earlier. Without it, last week is today's figures cut off by date. */
+export function readRegime(series, then = null) {
+  const latest = newest(series);
   if (!latest) return null;
   const weekAgo = shift(latest, -7);
-  const forces = FORCES.map((f) => ({ ...f, now: forceRead(series[f.id]?.obs, f.key), then: forceRead(series[f.id]?.obs, f.key, weekAgo) }));
-  if (forces.some((f) => !f.now)) return null;
-  const dirsOf = (k) => Object.fromEntries(forces.map((f) => [f.key, f[k]?.dir || 'FLAT']));
+  const forces = FORCES.map((f) => ({ ...f, now: forceRead(series[f.id]?.obs, f.key), then: then ? forceRead(then[f.id]?.obs, f.key) : forceRead(series[f.id]?.obs, f.key, weekAgo) }));
+  const missing = forces.filter((f) => !f.now);
+  if (missing.length > 2) return null; // two of five can't carry a read
+  const dirsOf = (k) => Object.fromEntries(forces.filter((f) => f[k]).map((f) => [f.key, f[k].dir]));
   const today = { dirs: dirsOf('now'), ...classify(dirsOf('now')) };
   const lastWeek = { dirs: dirsOf('then'), ...classify(dirsOf('then')) };
-  return { forces, today, lastWeek, asOf: latest };
+  return { forces, today, lastWeek, asOf: latest, missing: missing.map((f) => f.key), of: 5 - missing.length };
+}
+const newest = (series) => FORCES.map((f) => series[f.id]?.obs?.[series[f.id].obs.length - 1]?.[0]).filter(Boolean).sort().pop();
+
+/** A read small enough to keep, so a later look back can be held against it. */
+export const snapshotOf = (read, note = '', at = new Date()) => ({
+  id: `m${at.getTime().toString(36)}`, at: at.toISOString(), note: String(note).slice(0, 2000), regime: read.today.regime.id, name: read.today.regime.name, aligned: read.today.aligned, of: read.of,
+  forces: Object.fromEntries(read.forces.filter((f) => f.now).map((f) => [f.key, { v: f.now.v, date: f.now.date, dir: f.now.dir }])), missing: read.missing,
+});
+/** What a saved read had that differs from a read of the same moment built now: figures revised, or a force that turned. */
+export function snapshotDrift(snap, read) {
+  return read.forces.flatMap((f) => {
+    const a = snap.forces[f.key], b = f.now;
+    if (!a && !b) return [];
+    if (!a || !b) return [{ key: f.key, label: f.label, id: f.id, from: a || null, to: b ? { v: b.v, date: b.date, dir: b.dir } : null }];
+    return Math.abs(a.v - b.v) > 1e-9 || a.date !== b.date || a.dir !== b.dir ? [{ key: f.key, label: f.label, id: f.id, from: a, to: { v: b.v, date: b.date, dir: b.dir } }] : [];
+  });
 }
 
 // ---------- confirmation markets ----------
@@ -205,16 +223,17 @@ export function hotCold(title) {
   return r ? { hot: r[1], cold: r[2] } : { hot: 'Above forecast', cold: 'Below forecast' };
 }
 
-/** the regime as it read at each of the last `weeks` weeks (oldest first) */
-export function regimeHistory(series, weeks = 12) {
-  const latest = FORCES.map((f) => series[f.id]?.obs?.[series[f.id].obs.length - 1]?.[0]).filter(Boolean).sort().pop();
+/** The regime as it read at each of the last `weeks` weeks (oldest first). `at(date)` gives the series as they stood that
+ *  day; without it, today's figures are cut off by date, which lets in ones that weren't out yet. */
+export function regimeHistory(series, weeks = 12, at = null) {
+  const latest = newest(series);
   if (!latest) return [];
   const out = [];
   for (let k = weeks - 1; k >= 0; k--) {
-    const asOf = shift(latest, -7 * k);
-    const reads = FORCES.map((f) => forceRead(series[f.id]?.obs, f.key, asOf));
-    if (reads.some((r) => !r)) continue;
-    const dirs = Object.fromEntries(FORCES.map((f, i) => [f.key, reads[i].dir]));
+    const asOf = shift(latest, -7 * k), then = at ? at(asOf) : null;
+    const reads = FORCES.map((f) => (then ? forceRead(then[f.id]?.obs, f.key) : forceRead(series[f.id]?.obs, f.key, asOf)));
+    if (reads.filter((x) => !x).length > 2) continue;
+    const dirs = Object.fromEntries(FORCES.map((f, i) => [f.key, reads[i]?.dir]).filter((x) => x[1]));
     out.push({ date: asOf, dirs, ...classify(dirs) });
   }
   return out;

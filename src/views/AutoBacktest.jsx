@@ -2,6 +2,11 @@
 // downloaded, and check the result for luck and overfitting — out-of-sample lock, parameter sweeps that favour
 // broad plateaus, walk-forward, Monte Carlo, slippage stress and a random-entry baseline.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import ResearchReport from '../components/ResearchReport';
+import RiskScenarios from '../components/RiskScenarios';
+import { riskOf } from '../lib/playbook';
+import SkippedSignals from '../components/SkippedSignals';
+import TickReplay from '../components/TickReplay';
 import { createPortal } from 'react-dom';
 import { Plus, ArrowLeft, Play, Trash, Download, Square, Lock, Unlock, Copy, AlertTriangle, CheckCircle2, Info, Code2, ListChecks, X, FileDown } from 'lucide-react';
 import { useStore, navigate } from '../store/store';
@@ -83,7 +88,7 @@ const hashOf = (o) => { const s = JSON.stringify(o); let h = 0; for (let i = 0; 
 const yesterday = () => keyOf(new Date(Date.now() - 86400e3));
 const fmtT = (u) => { const d = new Date(u * 1000); return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: '2-digit' })} ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`; };
 const dayOfUnix = (u) => keyOf(new Date(u * 1000));
-const rangeValues = (p) => { const out = []; const step = Number(p.step) || 1; for (let v = Number(p.min); v <= Number(p.max) + 1e-9 && out.length < 60; v += step) out.push(Math.round(v * 1e6) / 1e6); return out; };
+const rangeValues = (p) => { const out = []; const step = Number(p.step ?? 1); if (!(step > 0)) return []; for (let v = Number(p.min); v <= Number(p.max) + 1e-9 && out.length <= 60; v += step) out.push(Math.round(v * 1e6) / 1e6); return out; };
 const paramValues = (s) => Object.fromEntries((s.params || []).map((p) => [p.name, Number(p.value)]));
 
 // ---------------------------------------------------------------------------------------------- price data
@@ -217,12 +222,12 @@ export function AutoEditor({ id }) {
   if (!s) return <div className="page empty">Strategy not found. <a href="#/backtest/auto" className="accent">Back</a></div>;
 
   const cov = hist.h?.coverage;
-  const from = s.from || cov?.first || '';
-  const to = s.to || cov?.last || '';
-  const splitDay = from && to ? keyOf(new Date(Date.parse(`${from}T12:00:00`) + ((Date.parse(`${to}T12:00:00`) - Date.parse(`${from}T12:00:00`)) * (Number(s.split) || 70)) / 100)) : null;
+  const from = s.oos?.trainFrom || s.from || cov?.first || '';
+  const to = s.oos?.to || s.to || cov?.last || '';
+  const splitDay = s.oos?.from || (from && to ? keyOf(new Date(Date.parse(`${from}T12:00:00`) + ((Date.parse(`${to}T12:00:00`) - Date.parse(`${from}T12:00:00`)) * (Number(s.split) || 70)) / 100)) : null);
   const unixOf = (day) => Math.floor(new Date(`${day}T00:00:00`).getTime() / 1000);
   const is = from && splitDay ? { from: unixOf(from), to: unixOf(splitDay) } : null;
-  const oosR = splitDay && to ? { from: unixOf(splitDay), to: unixOf(to) + 86400 } : null;
+  const oosR = splitDay && to ? { from: unixOf(splitDay), to: Math.floor(new Date(to + "T24:00:00").getTime()/1000) } : null;
   const specFull = { ...s.spec, tick: Number(s.spec.tick) || TICKS[s.symbol] || 0.01, pv: Number(s.spec.pv) || pointValueOf(s.symbol) };
   const P0 = paramValues(s);
   const nowHash = hashOf([specFull, P0, s.symbol, from, to, s.split]);
@@ -233,6 +238,8 @@ export function AutoEditor({ id }) {
     setBusy({ what: 'Loading prices…' });
     const { key, data } = await fetchSeries(s.symbol, from, to);
     if (!data.n) throw new Error(`No ${s.symbol} 1-minute bars between ${from} and ${to}.`);
+    if (!(is?.from < is?.to) || !data.t.some(t=>t>=is.from && t<is.to))
+      throw Error('Choose a longer date range with training bars before the split.');
     await loadSeries(key, data);
     return data;
   };
@@ -243,7 +250,7 @@ export function AutoEditor({ id }) {
   const runIt = () => go(async () => {
     await prepare();
     setBusy({ what: 'Running…' });
-    const r = await engine.analyze(specFull, P0, { is, oos: s.oos ? oosR : null, initial: Number(specFull.initial) || 50000 });
+    const r = await engine.analyze(specFull, P0, { is, oos: oosFresh ? oosR : null, initial: Number(specFull.initial) || 50000 });
     setRes({ ...r, hash: nowHash });
     setTab('results');
     if (lastHash.current !== nowHash && s.lastHash !== nowHash) patch((x) => ({ variations: (x.variations || 0) + 1, lastHash: nowHash, last: { net: r.is.stats.net, trades: r.is.stats.trades, pf: r.is.stats.pf } }));
@@ -252,32 +259,41 @@ export function AutoEditor({ id }) {
   });
   const grid = (s.params || []).filter((p) => p.sweep !== false && p.min !== '' && p.max !== '' && Number(p.max) > Number(p.min)).map((p) => ({ name: p.name, values: rangeValues(p) }));
   const combos = grid.reduce((a, g) => a * g.values.length, 1);
+  const searchKey = hashOf([s.id,nowHash, grid, s.minTrades, s.objective, s.wfTrain, s.wfTest]);
+  const validateGrid = () => {
+    if (grid.some(g=>!g.values.length || g.values.length>60 || new Set(g.values).size!==g.values.length))
+      throw Error('Use a positive step and up to 60 distinct values per parameter.');
+  };
   const sweepIt = () => go(async () => {
+    validateGrid();
     if (!grid.length) throw new Error('Give at least one parameter a range (from, to, step) to sweep.');
     if (combos > 2000) throw new Error(`${combos.toLocaleString()} combinations is too many — narrow the ranges or use bigger steps (2,000 at most).`);
     await prepare();
     setBusy({ what: `Sweeping ${combos} settings…`, progress: 0 });
     const r = await engine.sweep(specFull, P0, grid, is, { metric: s.objective || 'net', minTrades: Number(s.minTrades) || 30 }, (p) => setBusy((b) => ({ ...b, progress: p })));
-    setSw(r);
+    setSw({...r,searchKey});
     patch((x) => ({ variations: (x.variations || 0) + combos }));
     setTab('optimize');
   });
   const wfIt = () => go(async () => {
+    validateGrid();
+    if (combos > 400) throw Error('Narrow the grid to 400 combinations for walk-forward tuning.');
     await prepare();
     setBusy({ what: 'Walk-forward…', progress: 0 });
-    const range = s.oos ? { from: unixOf(from), to: unixOf(to) + 86400 } : is;
-    const r = await engine.walkForward(specFull, P0, combos <= 400 ? grid : [], range, { trainDays: Number(s.wfTrain) || 120, testDays: Number(s.wfTest) || 40, metric: s.objective || 'net', minTrades: 10 }, (p) => setBusy((b) => ({ ...b, progress: p })));
-    setWf(r);
-    if (grid.length && combos <= 400) patch((x) => ({ variations: (x.variations || 0) + combos * r.folds.length }));
+    const r = await engine.walkForward(specFull, P0, grid, is, { trainDays: Number(s.wfTrain) || 120, testDays: Number(s.wfTest) || 40, metric: s.objective || 'net', minTrades: Number(s.minTrades) || 30 }, (p) => setBusy((b) => ({ ...b, progress: p })));
+    setWf({...r,searchKey});
+    if (grid.length && combos <= 400) patch((x) => ({ variations: (x.variations || 0) + combos * r.attempted }));
     setTab('walk');
   });
   const doUnlock = () => go(async () => {
     setUnlock(false);
-    await prepare();
+    const data = await prepare();
+    if (!data.t.some(t=>t>=oosR.from && t<oosR.to)) throw Error('No held-back bars available. The test stays locked.');
     setBusy({ what: 'Testing on the locked period…' });
     const r = await engine.analyze(specFull, P0, { is, oos: oosR, checks: false, initial: Number(specFull.initial) || 50000 });
-    patch({ oos: { at: new Date().toISOString(), hash: nowHash, stats: r.oos.stats, params: P0, from: splitDay, to } });
-    setRes((x) => ({ ...(x || r), oos: r.oos, is: x?.is || r.is, hash: nowHash }));
+    if (r.is.error || r.oos.error) throw Error(r.is.error || r.oos.error);
+    patch({ oos: { trainFrom: from, at: new Date().toISOString(), hash: nowHash, stats: r.oos.stats, params: P0, from: splitDay, to } });
+    setRes({...r,hash:nowHash});
     toast('Out-of-sample result recorded');
   });
   const stop = () => { stopEngine(); setBusy(null); };
@@ -287,7 +303,7 @@ export function AutoEditor({ id }) {
       <div className="row gap12 wrap" style={{ marginBottom: 14 }}>
         <button className="btn sm" onClick={() => navigate('backtest/auto')}><ArrowLeft size={15} /> Strategies</button>
         <div className="grow" />
-        <button className="btn sm" onClick={() => { const nid = uid('ab'); setAutoStrategies((l) => [...l, { ...s, id: nid, name: `${s.name} (copy)`, oos: null, variations: 0, lastHash: null, createdAt: new Date().toISOString() }]); navigate(`backtest/auto/${nid}`); }}><Copy size={14} /> Duplicate</button>
+        <button className="btn sm" onClick={() => { const nid = uid('ab'); setAutoStrategies((l) => [...l, { ...s, id: nid, name: `${s.name} (copy)`, lastHash: null, createdAt: new Date().toISOString() }]); navigate(`backtest/auto/${nid}`); }}><Copy size={14} /> Duplicate</button>
         <button className="btn sm danger" onClick={() => setDel(true)}><Trash size={14} /> Delete</button>
       </div>
       <div className="row gap12 wrap" style={{ marginBottom: 18 }}>
@@ -309,8 +325,8 @@ export function AutoEditor({ id }) {
         <div className="col gap16" style={{ minWidth: 0 }}>
           <Seg value={tab} onChange={setTab} options={[{ value: 'results', label: 'Results' }, { value: 'optimize', label: 'Optimize' }, { value: 'walk', label: 'Walk-forward' }]} />
           {tab === 'results' && <Results s={s} res={res} fresh={res?.hash === nowHash} oosFresh={oosFresh} splitDay={splitDay} to={to} onUnlock={() => setUnlock(true)} busy={!!busy} from={from} />}
-          {tab === 'optimize' && <Optimize s={s} patch={patch} sw={sw} grid={grid} combos={combos} onRun={sweepIt} busy={!!busy} />}
-          {tab === 'walk' && <WalkForward s={s} patch={patch} wf={wf} grid={grid} combos={combos} onRun={wfIt} busy={!!busy} />}
+          {tab === 'optimize' && <Optimize s={s} patch={patch} sw={sw?.searchKey === searchKey ? sw : null} grid={grid} combos={combos} onRun={sweepIt} busy={!!busy} />}
+          {tab === 'walk' && <WalkForward s={s} patch={patch} wf={wf?.searchKey === searchKey ? wf : null} grid={grid} combos={combos} onRun={wfIt} busy={!!busy} />}
         </div>
       </div>
       <Confirm open={del} title="Delete this strategy?" body={`${s.name} and its results will be removed.`} onCancel={() => setDel(false)} onConfirm={() => { setAutoStrategies((l) => l.filter((x) => x.id !== id)); navigate('backtest/auto'); }} />
@@ -368,8 +384,8 @@ function DataPanel({ s, patch, hist, from, to, splitDay }) {
         {err && <div className="neg" style={{ fontSize: 12.5 }}>{err}</div>}
         {!running && <div className="muted" style={{ fontSize: 12 }}>NinjaTrader, Quantower, cTrader, MetaTrader and Sierra Chart add-ons fetch a week at a time, newest first, using the contract that was front month then. ATAS sends the history of your 1-minute charts instead. Either way, prices are back-adjusted at contract rolls (no fake jumps).</div>}
         <div className="form-grid" style={{ marginTop: 4 }}>
-          <div className="field"><label className="label">Test from</label><input className="input" type="date" value={from} min={cov?.first || undefined} max={to || yesterday()} onChange={(e) => patch({ from: e.target.value })} /></div>
-          <div className="field"><label className="label">to</label><input className="input" type="date" value={to} min={from || undefined} max={cov?.last || yesterday()} onChange={(e) => patch({ to: e.target.value })} /></div>
+          <div className="field"><label className="label">Test from</label><input className="input" type="date" disabled={!!s.oos} value={from} min={cov?.first || undefined} max={to || yesterday()} onChange={(e) => patch({ from: e.target.value })} /></div>
+          <div className="field"><label className="label">to</label><input className="input" type="date" disabled={!!s.oos} value={to} min={from || undefined} max={cov?.last || yesterday()} onChange={(e) => patch({ to: e.target.value })} /></div>
         </div>
         <div className="field">
           <label className="label">In-sample (for building and tuning): {s.split}% · out-of-sample (locked): {100 - s.split}%</label>
@@ -452,7 +468,7 @@ function StrategyPanel({ s, setSpec }) {
           <div className="row gap8"><button className="btn xs ghost" onClick={() => setHelp((x) => !x)}><Info size={12} /> {help ? 'Hide' : 'How it works'}</button><button className="btn xs ghost" onClick={() => setSpec({ code: CODE_TEMPLATE })}>Reset to the example</button></div>
           {help && (
             <div className="muted ab-help">
-              <p><code>onBar(bar, i, ctx)</code> runs once per closed bar of your timeframe. <code>i</code> is the bar’s index in the <code>ctx</code> arrays; <code>ctx.close[i]</code> is this bar, <code>ctx.close[i - 1]</code> the one before. Indicator functions return whole arrays (cached), so read them at <code>[i]</code>.</p>
+              <p><code>onBar(bar, i, ctx)</code> runs once per closed bar of your timeframe. <code>i</code> is the bar’s index in the <code>ctx</code> arrays; <code>ctx.close[i]</code> is this bar, <code>ctx.close[i - 1]</code> the one before. Prices and cached indicators include only closed bars through <code>[i]</code>. <code>ctx.n</code> counts those bars.</p>
               <p>Return <code>'buy'</code>, <code>'sell'</code> or <code>'exit'</code>. Your stop, target, max-bars and time rules below still apply. Return <code>{'{ action: \'buy\', stop: 4510, target: 4530 }'}</code> to set prices yourself.</p>
               <p>It runs in a sandboxed background thread with no access to your journal. If it hangs, press Stop.</p>
             </div>
@@ -508,9 +524,9 @@ function ExitsPanel({ s, setSpec }) {
         <label>Slippage, ticks per side</label><input className="input ab-small" type="number" min={0} step="0.5" value={sp.slip} onChange={(e) => setSpec({ slip: e.target.value })} />
         <label>Tick size · $ per point</label><span className="row gap6"><input className="input ab-small" type="number" step="any" value={sp.tick} onChange={(e) => setSpec({ tick: e.target.value })} /><input className="input ab-small" type="number" step="any" value={sp.pv} onChange={(e) => setSpec({ pv: e.target.value })} /></span>
         <label title="When one 1-minute bar touches both your stop and your target">Bar hits stop and target</label>
-        <select className="select ab-small" style={{ width: 'auto' }} value={sp.path || 'worst'} onChange={(e) => setSpec({ path: e.target.value })}><option value="worst">Count the stop (safest)</option><option value="ohlc">TradingView’s rule (open → nearer extreme first)</option></select>
+        <select className="select ab-small" style={{ width: 'auto' }} value={sp.path || 'worst'} onChange={(e) => setSpec({ path: e.target.value })}><option value="worst">Conservative · stop first</option><option value="ohlc">Estimated OHLC · nearer extreme first</option></select>
       </div>
-      <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>Times are your time zone. Everything fills on 1-minute bars, like TradingView’s Bar Magnifier. Market orders and stops pay the slippage; limit orders and targets don’t. Risk sizing divides your $ risk by the stop distance (plus commission) and skips trades it can’t size to one contract.</div>
+      <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>Times are your time zone. Fills use one-minute bars. Opening gaps take priority. Dual-touch net range changes only the exit on bars reaching both levels. It excludes queue, spread and partial-fill effects. Market orders and stops pay the slippage; limit orders and targets don’t. Risk sizing divides your $ risk by the stop distance (including modeled slippage and commission) and skips trades it can’t size to one contract.</div>
     </div>
   );
 }
@@ -571,6 +587,12 @@ function Report({ st }) {
     ['Performance', [
       ['Net P&L', $(st.net), $(st.long.net), $(st.short.net)],
       ['Gross profit / gross loss', <span><Money v={st.grossProfit} /> / <Money v={st.grossLoss} /></span>],
+      ...(st.estimatedPath == null ? [] : [
+        ['Fill model', st.estimatedPath ? 'Estimated OHLC' : 'Conservative'],
+        ['Ambiguous bars / trades', st.ambiguousBars + ' / ' + st.ambiguousTrades],
+        ['Dual-touch exits', st.dualHits],
+        ['Dual-touch net range', st.dualHits ? <span>{$(st.netLow)} to {$(st.netHigh)}</span> : '—'],
+      ]),
       ['Commission paid', <Money v={-st.fees} />],
       ['Return on starting capital', pct(st.returnPct, 2)],
       ['Annualised return (CAGR)', pct(st.cagr, 1)],
@@ -662,6 +684,7 @@ function Underwater({ trades }) {
 
 function Results({ s, res, fresh, oosFresh, splitDay, to, onUnlock, busy, from }) {
   const { state, setAutoStrategies } = useStore();
+  const [view,setView]=useState(null);
   if (!res) return <div className="panel empty" style={{ minHeight: 280 }}>Press <b>Run backtest</b> to test {s.name} on the in-sample period.</div>;
   const st = res.is.stats;
   const checks = [];
@@ -678,7 +701,7 @@ function Results({ s, res, fresh, oosFresh, splitDay, to, onUnlock, busy, from }
       : adj <= 0.25 ? ['warn', `Luck test: ${Math.round(adj * 100)}% chance luck alone gives a result this good after ${tries} variation${tries === 1 ? '' : 's'} (t = ${st.tstat.toFixed(2)}). Not convincing yet.`]
         : ['bad', `Luck test: ${Math.round(adj * 100)}% chance luck alone gives a result this good after ${tries} variation${tries === 1 ? '' : 's'} (t = ${st.tstat.toFixed(2)}). Indistinguishable from luck.`]);
   }
-  if (res.mc) checks.push(res.mc.profitable >= 0.9 ? ['ok', `Monte Carlo: profitable in ${Math.round(res.mc.profitable * 100)}% of ${res.mc.n.toLocaleString()} reshuffles.`] : ['warn', `Monte Carlo: profitable in only ${Math.round(res.mc.profitable * 100)}% of reshuffles.`]);
+  if (res.mc) checks.push(res.mc.profitable >= 0.9 ? ['ok', `Monte Carlo: profitable in ${Math.round(res.mc.profitable * 100)}% of ${res.mc.n.toLocaleString()} individual-trade bootstrap paths.`] : ['warn', `Monte Carlo: profitable in only ${Math.round(res.mc.profitable * 100)}% of individual-trade bootstrap paths.`]);
   const isTrades = res.is.trades;
   const oos = res.oos;
   const link = state.strategies.find((x) => x.id === s.strategyId);
@@ -708,8 +731,8 @@ function Results({ s, res, fresh, oosFresh, splitDay, to, onUnlock, busy, from }
         </div>
         {res.mc && (
           <div className="ab-mc">
-            <div><span className="muted">Likely range of P&L (5% – 95%)</span><b><Money v={res.mc.net.p5} colored /> to <Money v={res.mc.net.p95} colored /></b></div>
-            <div><span className="muted">Max drawdown to plan for (95%)</span><b><Money v={-res.mc.dd.p95} colored /></b></div>
+            <div><span className="muted">Simulated net (5th–95th percentile)</span><b><Money v={res.mc.net.p5} colored /> to <Money v={res.mc.net.p95} colored /></b></div>
+            <div><span className="muted">Simulated drawdown (95th percentile)</span><b><Money v={-res.mc.dd.p95} colored /></b></div>
             <div><span className="muted">Random entries, median</span><b><Money v={res.random?.median || 0} colored /></b></div>
           </div>
         )}
@@ -719,7 +742,7 @@ function Results({ s, res, fresh, oosFresh, splitDay, to, onUnlock, busy, from }
         {!s.oos ? (
           <div className="col gap10" style={{ fontSize: 13 }}>
             <span className="muted">This period is locked so it stays unseen while you build and tune. When you’re happy with the strategy, unlock it once: the result is the closest thing to how it would trade from here.</span>
-            <div><button className="btn" disabled={busy} onClick={onUnlock}><Unlock size={14} /> Unlock and test</button></div>
+            <div><button className="btn" disabled={busy || !fresh || !!res.is.error || !st.trades} onClick={onUnlock}><Unlock size={14} /> Unlock and test</button></div>
           </div>
         ) : (
           <div className="col gap10">
@@ -727,7 +750,7 @@ function Results({ s, res, fresh, oosFresh, splitDay, to, onUnlock, busy, from }
             <Metrics st={s.oos.stats} />
             {!oosFresh && <div className="ab-check warn"><AlertTriangle size={15} /><span>The strategy has changed since you unlocked. The recorded result above is the honest one; anything you see on this period now has been tuned with it in view.</span></div>}
             {oos && oosFresh && <div className="muted" style={{ fontSize: 12.5 }}>Shown in the equity curve after the dashed line.</div>}
-            <OosVerdict is={st} oos={s.oos.stats} />
+            {fresh && oosFresh && <OosVerdict is={st} oos={s.oos.stats} />}
           </div>
         )}
       </div>
@@ -740,7 +763,12 @@ function Results({ s, res, fresh, oosFresh, splitDay, to, onUnlock, busy, from }
         </div>
         {link ? <LiveCompare bt={[...isTrades, ...(oos?.trades || [])]} live={live} name={link.name} /> : <div className="muted" style={{ fontSize: 13 }}>Link this backtest to a strategy in your journal to see backtest and live side by side.</div>}
       </div>
-      <TradesTable trades={[...isTrades, ...(oos?.trades || [])]} s={s} />
+      {fresh && !res.is.error && <ResearchReport name={s.name} symbol={s.symbol} settings={{spec:s.spec,params:paramValues(s)}} period="Training" sessions={res.is.sessions} trades={isTrades} onTrade={setView}/>}
+      {fresh && oos && !oos.error && <ResearchReport name={s.name} symbol={s.symbol} settings={{spec:s.spec,params:paramValues(s)}} period="Final test" sessions={oos.sessions} trades={oos.trades} onTrade={setView}/>}
+      {fresh && !res.is.error && <RiskScenarios trades={isTrades} held={oos?.trades} initial={s.spec.initial} plan={riskOf(state)} />}
+      {fresh && !res.is.error && <div className="panel"><SkippedSignals skips={res.is.skips} trades={isTrades.length} /></div>}
+      {fresh && <TickReplay symbol={s.symbol} trades={[...isTrades,...(oos?.trades || [])]} />}
+      <TradesTable view={view} setView={setView} trades={[...isTrades, ...(oos?.trades || [])]} s={s} />
     </div>
   );
 }
@@ -772,9 +800,25 @@ function LiveCompare({ bt, live, name }) {
     </div>
   );
 }
-function TradesTable({ trades, s }) {
+function ReportChart({view,setView,trades,s}) {
+  const series = [...seriesCache.values()][0];
+  const candleSource = (date) => {
+    const out = [];
+    if (series) for (let i = 0; i < series.n; i++) if (keyOf(new Date(series.t[i] * 1000)) === date) out.push([series.t[i], series.o[i], series.h[i], series.l[i], series.c[i], series.v[i]]);
+    return { candles: out, interval: '1m', source: 'Backtest prices' };
+  };
+  const asJournal = (t) => ({ id: `bt${t.e}`, symbol: s.symbol, direction: t.d > 0 ? 'Long' : 'Short', entry: localIso(t.e), exit: localIso(t.x), entryPrice: t.ep, exitPrice: t.xp, qty: t.q, pnl: t.pnl, fees: t.fee || 0 });
+  return <>
+      {view && (
+        <Suspense fallback={null}>
+          <ChartStudio date={keyOf(new Date(view.e * 1000))} trades={trades.filter((t) => keyOf(new Date(t.e * 1000)) === keyOf(new Date(view.e * 1000))).map(asJournal)} candleSource={candleSource} onClose={() => setView(null)} />
+        </Suspense>
+      )}
+  </>;
+}
+
+function TradesTable({ trades, s, view, setView }) {
   const [n, setN] = useState(50);
-  const [view, setView] = useState(null);
   if (!trades.length) return null;
   const list = [...trades].reverse();
   const why = { stop: 'Stop', trail: 'Trailing stop', target: 'Target', signal: 'Exit rule', bars: 'Max bars', time: 'Time', eod: 'End of day', end: 'End of test', reverse: 'Reversed' };
@@ -785,13 +829,6 @@ function TradesTable({ trades, s }) {
     const a = document.createElement('a'); a.href = url; a.download = `${s.name.replace(/[^\w-]+/g, '-')}-trades.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
   // the price series the backtest ran on (back-adjusted), for the chart
-  const series = [...seriesCache.values()][0];
-  const candleSource = (date) => {
-    const out = [];
-    if (series) for (let i = 0; i < series.n; i++) if (keyOf(new Date(series.t[i] * 1000)) === date) out.push([series.t[i], series.o[i], series.h[i], series.l[i], series.c[i], series.v[i]]);
-    return { candles: out, interval: '1m', source: 'Backtest prices' };
-  };
-  const asJournal = (t) => ({ id: `bt${t.e}`, symbol: s.symbol, direction: t.d > 0 ? 'Long' : 'Short', entry: localIso(t.e), exit: localIso(t.x), entryPrice: t.ep, exitPrice: t.xp, qty: t.q, pnl: t.pnl, fees: t.fee || 0 });
   return (
     <div className="panel">
       <div className="panel-head"><div className="card-title">Trades</div><span className="row gap8"><span className="muted" style={{ fontSize: 12.5 }}>{trades.length.toLocaleString()} · newest first · click one to see it on the chart</span><button className="btn xs" onClick={csv}><FileDown size={12} /> CSV</button></span></div>
@@ -806,11 +843,7 @@ function TradesTable({ trades, s }) {
         </table>
       </div>
       {list.length > n && <button className="btn sm ghost" style={{ marginTop: 8 }} onClick={() => setN((x) => x + 200)}>Show more</button>}
-      {view && (
-        <Suspense fallback={null}>
-          <ChartStudio date={keyOf(new Date(view.e * 1000))} trades={trades.filter((t) => keyOf(new Date(t.e * 1000)) === keyOf(new Date(view.e * 1000))).map(asJournal)} candleSource={candleSource} onClose={() => setView(null)} />
-        </Suspense>
-      )}
+      <ReportChart {...{view,setView,trades,s}} />
     </div>
   );
 }
@@ -842,6 +875,17 @@ function EquitySvg({ a, b }) {
 }
 
 // ---------------------------------------------------------------------------------------------- optimize
+function exportTrials(s, result) {
+  const log = {strategy:s.name,symbol:s.symbol,spec:s.spec,parameters:paramValues(s),
+    grid:result.grid,metric:result.metric,minTrades:result.minTrades,range:result.range,
+    attempts:result.trials || result.cells, skipped:result.skipped};
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(log,(_,v)=>typeof v==='number' && !Number.isFinite(v)?String(v):v)],{type:'application/json'}));
+  a.download='research-trials.json';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
 function Optimize({ s, patch, sw, grid, combos, onRun, busy }) {
   const metric = s.objective || 'net';
   const fmtM = (v) => (metric === 'net' || metric === 'exp' ? fmtMoney(v, { dp: 0 }) : Number(v).toFixed(2));
@@ -861,13 +905,15 @@ function Optimize({ s, patch, sw, grid, combos, onRun, busy }) {
       </div>
       {sw && (
         <div className="panel">
+          <button className="btn xs" onClick={()=>exportTrials(s,sw)}>Export trials</button>
+          {!sw.robust && <div className="ab-check warn">{sw.best ? 'Only isolated settings qualify. No robust pick.' : 'No setting meets the trade count and error checks.'}</div>}
           <div className="panel-head"><div className="card-title">Results · {OBJECTIVES.find((o) => o[0] === sw.metric)?.[1]}</div></div>
           <div className="row gap12 wrap" style={{ marginBottom: 12 }}>
             {sw.robust && <div className="ab-pick robust"><b>Most robust</b><span>{Object.entries(sw.robust.P).filter(([k]) => grid.some((g) => g.name === k)).map(([k, v]) => `${k} ${v}`).join(' · ')}</span><button className="btn xs" onClick={() => apply(sw.robust.P)}>Use these</button></div>}
             {sw.best && <div className="ab-pick"><b>Single best</b><span>{Object.entries(sw.best.P).filter(([k]) => grid.some((g) => g.name === k)).map(([k, v]) => `${k} ${v}`).join(' · ')}</span><button className="btn xs ghost" onClick={() => apply(sw.best.P)}>Use these</button></div>}
           </div>
           <Heat sw={sw} grid={grid} fmtM={fmtM} />
-          <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>{Math.round((sw.cells.filter((c) => c.net > 0).length / sw.cells.length) * 100)}% of the settings tried were profitable. A strategy with a real edge is profitable across most of its range; if only a few corners work, it’s probably fitting noise.</div>
+          <div className="muted">{sw.cells.filter(c=>c.ok).length} of {sw.total} settings qualified · {sw.cells.filter(c=>c.error).length} had errors. Neighbourhood scores use qualified settings only.</div>
         </div>
       )}
     </div>
@@ -875,12 +921,12 @@ function Optimize({ s, patch, sw, grid, combos, onRun, busy }) {
 }
 function Heat({ sw, grid, fmtM }) {
   const [hover, setHover] = useState(null);
-  const vals = sw.cells.map((c) => c.m);
+  const vals = [0,...sw.cells.filter(c=>c.ok).map((c) => c.m)];
   const max = Math.max(...vals.map(Math.abs), 1e-9);
   const color = (v, ok) => (!ok ? 'var(--border)' : v >= 0 ? `color-mix(in srgb, var(--pos) ${Math.round(15 + (v / max) * 75)}%, transparent)` : `color-mix(in srgb, var(--neg) ${Math.round(15 + (-v / max) * 75)}%, transparent)`);
   const isR = (c) => sw.robust && c.ix.join() === sw.robust.ix.join();
   const isB = (c) => sw.best && c.ix.join() === sw.best.ix.join();
-  const tip = hover && <div className="ab-heat-tip">{Object.entries(hover.P).filter(([k]) => grid.some((g) => g.name === k)).map(([k, v]) => `${k} ${v}`).join(' · ')} — {fmtM(hover.m)} · {hover.trades} trades · neighbours {fmtM(hover.robust)}{!hover.ok ? ' · too few trades' : ''}</div>;
+  const tip = hover && <div className="ab-heat-tip">{Object.entries(hover.P).filter(([k]) => grid.some((g) => g.name === k)).map(([k, v]) => `${k} ${v}`).join(' · ')} — {fmtM(hover.m)} · {hover.trades} trades · neighbours {fmtM(hover.robust)}{hover.error ? ' · strategy error' : !hover.ok ? ' · insufficient sample' : ''}</div>;
   if (grid.length === 2) {
     const [gx, gy] = grid;
     return (
@@ -913,7 +959,7 @@ function Heat({ sw, grid, fmtM }) {
       </div>
     );
   }
-  const top = [...sw.cells].sort((a, b) => b.robust - a.robust).slice(0, 25);
+  const top = sw.cells.filter(c=>c.ok).sort((a, b) => b.robust - a.robust).slice(0, 25);
   return (
     <div className="tbl-wrap">
       <table className="tbl">
@@ -928,22 +974,28 @@ const FragmentRow = ({ children }) => <>{children}</>;
 
 // ---------------------------------------------------------------------------------------------- walk-forward
 function WalkForward({ s, patch, wf, grid, combos, onRun, busy }) {
+  const [view,setView]=useState(null);
   return (
     <div className="col gap16">
       <div className="panel">
         <div className="card-title" style={{ marginBottom: 8 }}>Walk-forward</div>
-        <div className="muted" style={{ fontSize: 12.5, marginBottom: 12 }}>Tune on a stretch of days, trade the next stretch with the setting it picked, slide forward and repeat. Every trade it counts was taken on days the tuning hadn’t seen — the most honest preview of re-tuning it as you go. {s.oos ? 'Uses all your history (out-of-sample is unlocked).' : 'Stays inside the in-sample period while out-of-sample is locked.'}</div>
+        <div className="muted">Tune on earlier trading days and evaluate on the following days. The final holdout is always excluded. Each training step requires {s.minTrades || 30} trades.</div>
         <div className="row gap12 wrap" style={{ fontSize: 13 }}>
           <label className="row gap6">Tune on <input className="input ab-small" type="number" min={10} value={s.wfTrain ?? 120} onChange={(e) => patch({ wfTrain: e.target.value })} /> trading days</label>
           <label className="row gap6">then trade <input className="input ab-small" type="number" min={5} value={s.wfTest ?? 40} onChange={(e) => patch({ wfTest: e.target.value })} /> days</label>
           <div className="grow" />
-          <span className="muted">{grid.length ? (combos <= 400 ? `${combos} settings tuned each step` : 'Too many combinations to tune each step — uses your current values') : 'No parameter ranges: uses your current values'}</span>
+          <span className="muted">{grid.length ? (combos <= 400 ? `${combos} settings tuned each step` : 'Reduce to 400 combinations or fewer') : 'No parameter ranges: uses your current values'}</span>
           <button className="btn white" disabled={busy} onClick={onRun}><Play size={14} /> Run</button>
         </div>
       </div>
       {wf && (
         <div className="panel">
           <div className="panel-head"><div className="card-title">Out-of-sample trades from every step</div>{wf.efficiency != null && <span className={`badge ${wf.efficiency >= 0.5 ? 'pos-soft' : 'neg-soft'}`}>Efficiency {Math.round(wf.efficiency * 100)}%</span>}</div>
+          <ResearchReport name={s.name} symbol={s.symbol} settings={{spec:s.spec,params:paramValues(s),grid,wfTrain:s.wfTrain,wfTest:s.wfTest}} period="Walk-forward" sessions={wf.sessions} trades={wf.oos} onTrade={setView}/>
+          <ReportChart view={view} setView={setView} trades={wf.oos} s={s} />
+          <button className="btn xs" onClick={()=>exportTrials(s,wf)}>Export trials</button>
+          {wf.folds.length > 0 && <div className="muted">Same test periods · Tuned net {fmtMoney(wf.stats.net)} · Fixed settings {fmtMoney(wf.baseline.net)} · Difference {fmtMoney(wf.stats.net-wf.baseline.net)}</div>}
+          {wf.skipped.map(f=><div className="ab-check warn" key={f.test.from}>Skipped {dayOfUnix(f.test.from)} – {dayOfUnix(f.test.to-1)} · {f.reason}</div>)}
           {wf.folds.length ? <>
             <Metrics st={wf.stats} />
             <EquitySvg a={wf.oos} />
@@ -954,7 +1006,7 @@ function WalkForward({ s, patch, wf, grid, combos, onRun, busy }) {
                 <tbody>{wf.folds.map((f, i) => <tr key={i}><td className="muted">{dayOfUnix(f.train.from)} – {dayOfUnix(f.train.to - 1)}</td><td>{Object.entries(f.P).filter(([k]) => grid.some((g) => g.name === k)).map(([k, v]) => `${k} ${v}`).join(' · ') || '—'}</td><td><Money v={f.trainStats.net} colored /></td><td className="muted">{dayOfUnix(f.test.from)} – {dayOfUnix(f.test.to - 1)}</td><td>{f.testStats.trades}</td><td><Money v={f.testStats.net} colored /></td></tr>)}</tbody>
               </table>
             </div>
-          </> : <div className="muted">Not enough history for one step — shorten the tuning stretch or download more history.</div>}
+          </> : <div className="muted">No eligible steps. Check training length and minimum trades.</div>}
         </div>
       )}
     </div>

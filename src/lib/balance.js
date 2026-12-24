@@ -14,16 +14,33 @@ export function takesBalance(state, accountId, balance) {
   return acct?.status !== 'Breached';
 }
 
-/** { live, at, tradeNet, pnl, gap } for one account, or null when there's no live balance (or it's turned off). */
+/** Money a paid payout took out of the account: the amount before the firm's split when you entered it. */
+export const payoutTaken = (p) => (Number(p?.gross) > 0 ? Number(p.gross) : Number(p?.amount) || 0);
+/**
+ * Paid payouts that have left the account's balance by `at`. Each payout can say so itself (fromBalance); otherwise it
+ * counts when taking it into account brings the balance closer to the trades (`off`: what the balance is short by).
+ */
+export function withdrawnFrom(state, accountId, at = null, off = null) {
+  const list = (state.payouts || []).filter((p) => p.accountId === accountId && p.status === 'Paid' && p.fromBalance !== false && (!at || !p.date || p.date <= String(at).slice(0, 10)));
+  const sum = (l) => l.reduce((s, p) => s + payoutTaken(p), 0);
+  const sure = sum(list.filter((p) => p.fromBalance === true)), maybe = sum(list.filter((p) => p.fromBalance !== true));
+  if (off === null || !maybe) return sure + maybe;
+  return Math.abs(off - sure - maybe) < Math.abs(off - sure) ? sure + maybe : sure;
+}
+
+/** { live, at, tradeNet, pnl, gap, paidOut } for one account, or null when there's no live balance (or it's turned off). */
 export function accountBalanceInfo(state, accountId) {
   if (state.settings.balancePnl === false) return null;
   const acct = state.accounts.find((a) => a.id === accountId);
   const b = state.settings.sync?.balances?.[accountId];
   if (!acct || !b || !usableBalance(b.balance)) return null;
   const tradeNet = state.trades.filter((t) => t.accountId === accountId).reduce((s, t) => s + t.pnl, 0);
-  const pnl = Number(b.balance) - Number(acct.initial || 0);
+  // A payout lowers the balance without being a losing trade: what was paid out is added back before comparing.
+  const change = Number(b.balance) - Number(acct.initial || 0);
+  const paidOut = withdrawnFrom(state, accountId, b.at, tradeNet - change);
+  const pnl = change + paidOut;
   const gap = Math.round((pnl - tradeNet) * 100) / 100;
-  return { live: Number(b.balance), at: b.at, tradeNet, pnl, gap: Math.abs(gap) < 0.01 ? 0 : gap };
+  return { live: Number(b.balance), at: b.at, tradeNet, pnl, paidOut, gap: Math.abs(gap) < 0.01 ? 0 : gap };
 }
 
 /** Total adjustment for the selected account ('all' = every visible account). */

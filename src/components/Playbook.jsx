@@ -6,7 +6,7 @@ import { useStore, useAccountTrades, navigate } from '../store/store';
 import { Modal, ModalHead, Stars, useToast, Private, Switch, Seg, Popover } from './ui';
 import { accountDrawdown, ddTypeLabel } from '../lib/accountDD';
 import { DEFAULT_PLAYBOOK, playbookOf, riskOf, defaultRiskOf, suggestRisk, normalIndex, newTier, tierDD, withTierDD, profilesOf, matchingProfiles, DEFAULT_RISK, regimeStats, blockerStats, riskState, lastTomorrowNote, tradeBlockers, daysToRuin } from '../lib/playbook';
-import { fmtDate, fmtMoney, fmtTime12, pfText, todayKey, uid } from '../lib/stats';
+import { closeDay, fmtDate, fmtMoney, fmtTime12, pfText, todayKey, uid } from '../lib/stats';
 
 export const MOODS = ['😫', '😕', '😐', '🙂', '😄'];
 const money0 = (v) => fmtMoney(v, { dp: 0 });
@@ -470,7 +470,7 @@ export function PostPanel({ date, entry }) {
   const post = entry.post || {};
   const setPost = (patch) => saveDiary(date, { post: { ...post, ...patch } });
   const trades = useAccountTrades();
-  const day = useMemo(() => trades.filter((t) => t.entry.slice(0, 10) === date), [trades, date]);
+  const day = useMemo(() => trades.filter((t) => closeDay(t) === date), [trades, date]);
   const summary = useMemo(() => dayBlockerSummary(day, pb.blockers), [day, pb.blockers]);
   const legacy = Object.entries(post.blockers || {}).filter(([, c]) => Number(c) > 0);
   const [settings, setSettings] = useState(null);

@@ -117,7 +117,7 @@ export function shiftPeriod(p, dir) {
 
 export const reviewKey = (p) => `${p.type}:${p.id}`;
 export const reviewHref = (p) => `#/review/${p.type}/${p.id}`;
-export const inPeriod = (t, p) => { const k = t.entry.slice(0, 10); return k >= p.from && k <= p.to; };
+export const inPeriod = (t, p) => { const k = (t.exit || t.entry).slice(0, 10); return k >= p.from && k <= p.to; };
 
 /** 'complete' | 'due' | 'draft' (started) | 'open' (not yet due) | 'missed' (older, never completed) | 'none' (no trades) */
 export function reviewStatus(review, p, now = new Date(), hasTrades = true) {

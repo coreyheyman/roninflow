@@ -1,10 +1,13 @@
 // Click a stat's name to see what it means, how it's worked out and what your number says.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { ListTree, X } from 'lucide-react';
 import { useStore } from '../store/store';
 import { fmtMoney } from '../lib/stats';
 import { explain, statKey } from '../lib/statInfo';
+
+/** Set by <StatRows>: the trades a page's stats come from. */
+export const StatTrades = createContext(null);
 
 const TONE = { good: 'pos', ok: 'warn', bad: 'neg', none: 'muted' };
 const num1 = (x) => (Math.round(x * 10) / 10).toString();
@@ -34,6 +37,9 @@ function StatPop({ anchor, k, v, ctx, onClose }) {
   const priv = state.settings.privacy;
   const money = (x) => (priv ? '•••' : fmtMoney(x, { dp: Math.abs(x) >= 100 ? 0 : 2 }));
   const info = explain(k, v, ctx, money);
+  const source = useContext(StatTrades);
+  // a stat about a part of the page's trades (one weekday, one setup) must not open all of them
+  const rows = source && source.count > 0 && ctx?.count === source.count;
   const box = useRef(null);
   const [pos, setPos] = useState({ left: -9999, top: 0 });
   // sits under its stat (above it if there's no room), stays on screen, and follows the stat when the page scrolls
@@ -81,6 +87,7 @@ function StatPop({ anchor, k, v, ctx, onClose }) {
           <p>{r.text}</p>
         </div>
       )}
+      {rows && <button className="btn xs" style={{ marginTop: 10 }} onClick={() => { source.show(k, info.name); onClose(); }}><ListTree size={13} /> See the trades behind it</button>}
       {info.small && r?.tone !== 'none' && <div className="stat-pop-note">Based on only {ctx.count} trade{ctx.count === 1 ? '' : 's'} — treat it as a first read.</div>}
     </div>,
     document.body,

@@ -60,6 +60,9 @@ export default function ShareDialog({ route, onClose }) {
   const [what, setWhat] = useState(page ? 'page' : 'all');
   const [expires, setExpires] = useState(7);
   const [hideMoney, setHideMoney] = useState(false);
+  const [noNotes, setNoNotes] = useState(false);
+  const [noShots, setNoShots] = useState(false);
+  const [check, setCheck] = useState(null); // what the copy holds, counted by the server
   const [withTicks, setWithTicks] = useState(true);
   const [info, setInfo] = useState(null); // { links, funnel }
   const [busy, setBusy] = useState('');
@@ -78,10 +81,18 @@ export default function ShareDialog({ route, onClose }) {
   const scope = what === 'page' && page ? { kind: 'page', ...page } : { kind: 'all' };
   const label = scope.kind === 'page' ? page.label : 'Whole journal';
 
+  const wanted = JSON.stringify({ scope, hideMoney, noNotes, noShots });
+  useEffect(() => { setCheck(null); }, [wanted]);
+  const look = async () => {
+    setBusy('check');
+    try { const r = await fetch('/api/shares/preview', { method: 'POST', headers: { 'content-type': 'application/json' }, body: wanted }); if (!r.ok) throw new Error(); setCheck(await r.json()); } catch { toast('Couldn’t check the copy'); }
+    setBusy('');
+  };
+
   const create = async () => {
     setBusy('link');
     try {
-      const r = await fetch('/api/shares', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scope, label, expiresInDays: expires, hideMoney }) });
+      const r = await fetch('/api/shares', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scope, label, expiresInDays: expires, hideMoney, noNotes, noShots }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'Couldn’t make the link');
       setMade(j.link);
@@ -105,7 +116,7 @@ export default function ShareDialog({ route, onClose }) {
       return;
     }
     try {
-      const r = await fetch('/api/shares/snapshot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scope, label, hideMoney, ticks: withTicks, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
+      const r = await fetch('/api/shares/snapshot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ scope, label, hideMoney, noNotes, noShots, ticks: withTicks, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }) });
       if (!r.ok) throw new Error('Couldn’t build the snapshot');
       const name = (r.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'roninflow-snapshot.html';
       const url = URL.createObjectURL(await r.blob());
@@ -148,9 +159,21 @@ export default function ShareDialog({ route, onClose }) {
         </div>
         <div className="share-row">
           <div className="field"><label className="label">Link expires</label><Seg value={expires} onChange={setExpires} options={EXPIRY} /></div>
-          <label className="share-check"><input type="checkbox" className="cbx" checked={hideMoney} onChange={(e) => setHideMoney(e.target.checked)} /> Hide dollar amounts</label>
+          <label className="share-check"><input type="checkbox" className="cbx" checked={hideMoney} onChange={(e) => setHideMoney(e.target.checked)} /> Take out real amounts</label>
+          <label className="share-check"><input type="checkbox" className="cbx" checked={noNotes} onChange={(e) => setNoNotes(e.target.checked)} /> Leave out what I wrote</label>
+          <label className="share-check"><input type="checkbox" className="cbx" checked={noShots} onChange={(e) => setNoShots(e.target.checked)} /> Leave out pictures</label>
         </div>
-        <div className="share-note">Left out of every share: account numbers (shown as “Account 1, 2…”), broker details, account costs, payouts, your notebook, AI chats, connections and your email.</div>
+        {hideMoney && <div className="share-note">Your real amounts are not in the copy at all. Results are put on a scale where your biggest win or loss is 100, sizes show as 1 contract, and amounts in your notes are blanked.</div>}
+        <div className="share-note">Left out of every share: account numbers (shown as “Account 1, 2…”), broker details, account costs, payouts, your notebook, AI chats, connections and your email. Account numbers written in your notes are replaced too, and hidden details such as a photo’s location are taken out of pictures. Pictures you drew on are shared as you see them, without the original.</div>
+        {server && <div className="share-check-box">
+          <button className="btn sm" disabled={busy === 'check'} onClick={look}>{busy === 'check' ? 'Checking…' : 'Check what’s in it'}</button>
+          {check && <div className="col gap8" style={{ marginTop: 10, fontSize: 13 }}>
+            <div>{check.trades} trade{check.trades === 1 ? '' : 's'}, {check.days} diary day{check.days === 1 ? '' : 's'}, {check.reviews} review{check.reviews === 1 ? '' : 's'}, {check.notes} piece{check.notes === 1 ? '' : 's'} of writing, {check.pictureCount} picture{check.pictureCount === 1 ? '' : 's'}.</div>
+            {check.foundCount > 0 ? <div className="share-warn">Worth a look before you share: {check.found.map((x, i) => <div key={i}>{x.where}: {x.what}</div>)}{check.foundCount > check.found.length && <div>and {check.foundCount - check.found.length} more</div>}</div> : check.notes > 0 && <div className="muted">Nothing in the writing looks like an email, phone, link or account number.</div>}
+            {check.pictureCount > 0 && <><div className="muted">Look through the pictures yourself: text inside a picture, such as an account number on a chart, can’t be found or removed here.</div>
+              <div className="share-pics">{check.pictures.slice(0, 60).map((id) => <a key={id} href={`/api/data/images/${id}`} target="_blank" rel="noreferrer"><img loading="lazy" src={`/api/data/images/${id}`} alt="" /></a>)}</div></>}
+          </div>}
+        </div>}
 
         <section className="share-sec">
           <div className="share-sec-h"><Link2 size={15} /> <b>Live link</b><span className="muted">— always up to date; works while this computer (or your home server) is on. Charts open full screen, with replay — tick by tick where your ticks are saved</span></div>
@@ -176,7 +199,7 @@ export default function ShareDialog({ route, onClose }) {
           {made && (
             <div className="share-made">
               <CopyField text={`${base}/s/${made.token}`} />
-              <div className="muted" style={{ fontSize: 12 }}>{scopeText(made)} · {made.expiresAt ? `expires ${fmtDate(made.expiresAt)}` : 'never expires'}{made.hideMoney ? ' · amounts hidden' : ''}{!publicOk ? ' · opens on your network only' : ''}</div>
+              <div className="muted" style={{ fontSize: 12 }}>{scopeText(made)} · {made.expiresAt ? `expires ${fmtDate(made.expiresAt)}` : 'never expires'}{made.hideMoney ? ' · no real amounts' : ''}{!publicOk ? ' · opens on your network only' : ''}</div>
             </div>
           )}
         </section>
@@ -195,7 +218,7 @@ export default function ShareDialog({ route, onClose }) {
                 <div key={l.token} className="share-item">
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div className="truncate"><b>{scopeText(l)}</b></div>
-                    <div className="muted" style={{ fontSize: 12 }}>Made {fmtDate(l.createdAt)} · {l.expiresAt ? `expires ${fmtDate(l.expiresAt)}` : 'no expiry'} · {l.views || 0} view{l.views === 1 ? '' : 's'}{l.hideMoney ? ' · amounts hidden' : ''}</div>
+                    <div className="muted" style={{ fontSize: 12 }}>Made {fmtDate(l.createdAt)} · {l.expiresAt ? `expires ${fmtDate(l.expiresAt)}` : 'no expiry'} · {l.views || 0} view{l.views === 1 ? '' : 's'}{l.hideMoney ? ' · no real amounts' : ''}</div>
                   </div>
                   <button className="btn xs" onClick={() => { navigator.clipboard?.writeText(`${base}/s/${l.token}`); toast('Link copied'); }}><Copy size={12} /> Copy</button>
                   <button className="btn xs danger-ghost" onClick={() => revoke(l.token)}><X size={12} /> Turn off</button>

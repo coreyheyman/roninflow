@@ -12,6 +12,7 @@ import { TradeDrawer } from '../components/TradeForms';
 import RichText from '../components/RichText';
 import Gallery from '../components/Gallery';
 import ExecChart from '../components/ExecChart';
+import { CheckInTiming, HeldPanel, MissedPanel, WrittenNote } from '../components/DayRecord';
 import { SessionWizard, PrePanel, PostPanel, BlockerStrip, PlaybookSettings, MOODS, useRisk } from '../components/Playbook';
 import { groupByDay, inRange, fmtDate, fmtTime24, fmtTime12, pfText, todayKey, fmtHold, holdSeconds, fmtMoney, money0, fmtDuration, toDate, WEEKDAYS, currentTradingDay } from '../lib/stats';
 import { lastTomorrowNote, playbookOf } from '../lib/playbook';
@@ -382,6 +383,8 @@ function DayPage({ date, embedded = false, onDate, onClose }) {
         <div className="panel muted" style={{ marginBottom: 22 }}>No trades recorded for this day yet.</div>
       )}
 
+      <HeldPanel date={date} entry={entry} onOpen={setOpen} />
+      <CheckInTiming entry={entry} day={d} />
       <div className="dash-grid" style={{ alignItems: 'start' }}>
         <PrePanel date={date} entry={entry} day={d} onEdit={() => setWizard(true)} />
         <PostPanel date={date} entry={entry} />
@@ -389,7 +392,9 @@ function DayPage({ date, embedded = false, onDate, onClose }) {
       <div className="panel">
         <div className="panel-head wrap"><div className="card-title">Journal notes</div><span className="muted" style={{ fontSize: 12 }}>Saved automatically</span></div>
         <RichText boxed docKey={date} value={entry.notes} onChange={(html) => saveDiary(date, { notes: html })} placeholder="Write about your session…" minHeight={220} />
+        <WrittenNote entry={entry} part="notes" />
       </div>
+      <div style={{ marginTop: 22 }}><MissedPanel date={date} entry={entry} /></div>
       <div className={d ? 'diary-media' : ''}>
       {d && <ExecChart date={date} trades={d.trades} onOpenTrade={setOpen} />}
       <div className="panel" style={{ marginTop: d ? 0 : 22 }}>

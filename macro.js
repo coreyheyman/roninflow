@@ -16,8 +16,9 @@
 //     ForexFactory's feed has none — and the weeks ForexFactory hasn't published yet. Each actual is matched to the
 //     ForexFactory event by currency, time and name. Can be turned off (?tv=0) in the calendar page.
 //   • Official US release dates (Federal Reserve, BLS) as a last resort for months neither feed has.
-//   • CFTC Public Reporting (publicreporting.cftc.gov), Legacy report, futures only: weekly positions published
-//     Fridays at 3:30 PM ET for the Tuesday before. Public domain, no key.
+//   • CFTC Public Reporting (publicreporting.cftc.gov), Legacy report, futures only. Weekly until December 8, 2026
+//     (Tuesday's positions, out Friday); twice a week since (Monday's out Wednesday, Wednesday's out Friday), always at
+//     3:30 PM ET. Public domain, no key.
 import fs from 'node:fs';
 import path from 'node:path';
 import { holidayEvents } from './holidays.js';
@@ -212,6 +213,9 @@ export function mergeWeek(store, events, now = Date.now()) {
   const times = events.map((e) => Date.parse(e.t));
   const from = nyTime(nyDay(Math.min(...times)), '00:00');
   const to = nyTime(nyDay(Math.max(...times)), '23:59') + 59e3;
+  // the feed has no actual figures: ones already found stay with their event
+  const had = new Map((store.events || []).filter((e) => e.actual).map((e) => [e.id, e.actual]));
+  events = events.map((e) => (!e.actual && had.has(e.id) ? { ...e, actual: had.get(e.id) } : e));
   const kept = (store.events || []).filter((e) => { const ms = Date.parse(e.t); return (ms < from || ms > to) && ms > now - CAL_KEEP; });
   const covered = [...(store.covered || []).filter(([, b]) => b > now - CAL_KEEP), [from, to]].sort((a, b) => a[0] - b[0]);
   const merged = [];
@@ -238,12 +242,81 @@ export function mergeCot(markets, rows) {
   return out;
 }
 
-/** When the next COT report should be out: the Friday after the next Tuesday, 3:30 PM ET (+ a little slack). */
+// ---------- when a COT report could first be read ----------
+const COT_TWICE = '2026-12-14'; // positions from this Monday on come out twice a week, two business days later
+// reports held up by the autumn 2025 government shutdown came out late, on the CFTC's catch-up schedule of Dec 9, 2025
+const COT_LATE = {
+  '2025-09-30': '2025-11-19', '2025-10-07': '2025-11-21', '2025-10-14': '2025-11-25', '2025-10-21': '2025-12-02', '2025-10-28': '2025-12-05', '2025-11-04': '2025-12-09', '2025-11-10': '2025-12-10',
+  '2025-11-18': '2025-12-12', '2025-11-25': '2025-12-15', '2025-12-02': '2025-12-17', '2025-12-09': '2025-12-19', '2025-12-16': '2025-12-23', '2025-12-23': '2025-12-31',
+};
+const COT_SKIPPED = new Set(['2026-12-23']); // no release on Christmas Day 2026
+const addDay = (d, n) => new Date(Date.parse(`${d}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+const dow = (d) => new Date(`${d}T12:00:00Z`).getUTCDay();
+/** US federal holiday, on the day it's observed (Good Friday isn't one: the CFTC works). */
+export function federalHoliday(d) {
+  const [, m, day] = d.split('-').map(Number), w = dow(d), nth = Math.ceil(day / 7);
+  const fixed = (mm, dd) => (m === mm && day === dd && w % 6 !== 0) || (w === 1 && addDay(d, -1).slice(5) === `${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`) || (w === 5 && addDay(d, 1).slice(5) === `${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`);
+  return fixed(1, 1) || fixed(6, 19) || fixed(7, 4) || fixed(11, 11) || fixed(12, 25)
+    || (w === 1 && ((m === 1 && nth === 3) || (m === 2 && nth === 3) || (m === 5 && day > 24) || (m === 9 && nth === 1) || (m === 10 && nth === 2))) || (w === 4 && m === 11 && nth === 4);
+}
+/** The day a report on positions as of `date` came out: business days later, holidays skipped. */
+export function cotPublished(date) {
+  if (COT_LATE[date]) return COT_LATE[date];
+  let d = date, left = date >= COT_TWICE ? 2 : 3;
+  while (left > 0) { d = addDay(d, 1); if (dow(d) % 6 !== 0 && !federalHoliday(d)) left--; }
+  return d;
+}
+/** When the next COT report should be out: 3:30 PM ET, plus a little slack. */
 export function nextCotRelease(reportDate) {
   if (!reportDate) return 0;
-  const d = new Date(`${reportDate}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + 10);
-  return nyTime(d.toISOString().slice(0, 10), '15:45');
+  let d = reportDate;
+  if (d < '2026-12-08') d = addDay(d, 7);
+  else do { do d = addDay(d, 1); while (dow(d) !== 1 && dow(d) !== 3); } while (d < COT_TWICE || COT_SKIPPED.has(d));
+  return nyTime(cotPublished(d), '15:45');
+}
+
+// ---------- what a release said, and when ----------
+/** Remember each event's forecast and previous figure as they stood before the release, its first figure, and any change
+ *  afterwards. store: { "CCY|title|time": record }. Returns { store, events, changed }: the events show the figures traders
+ *  had going in, with `rev` holding what became of them. */
+const differs = (a, b) => { const x = numOf(a), y = numOf(b); return x == null || y == null ? a !== b : Math.abs(x - y) > 1e-9 * Math.max(1, Math.abs(y)); }; // “4.3%” and “4.30%” are the same figure
+export function trackReleases(store, events, t) {
+  const out = { ...store };
+  let changed = false;
+  const put = (k, v) => { out[k] = v; changed = true; };
+  const times = new Map();
+  for (const e of events) { const k = `${e.ccy}|${e.title}`; times.set(k, [...(times.get(k) || []), e.t]); }
+  const shown = events.map((e) => {
+    if (e.allDay || e.holiday || !(e.forecast || e.previous || e.actual)) return e;
+    const base = `${e.ccy}|${e.title}`, k = `${base}|${e.t}`, ms = Date.parse(e.t), before = t < ms;
+    let v = out[k];
+    if (!v) {
+      // the same event listed at another time before, and no longer there: it was moved
+      const old = before && Object.keys(out).find((x) => x.startsWith(`${base}|`) && out[x].before && !times.get(base).includes(x.slice(base.length + 1)) && Math.abs(Date.parse(x.slice(base.length + 1)) - ms) < 8 * DAY && Date.parse(x.slice(base.length + 1)) > t - DAY);
+      v = { f: e.forecast || null, p: e.previous || null, at: t, before };
+      if (old) { v = { ...out[old], movedFrom: old.slice(base.length + 1) }; delete out[old]; }
+      put(k, v);
+    }
+    const set = (patch) => { v = { ...v, ...patch }; put(k, v); };
+    if (before) {
+      if (e.forecast && differs(e.forecast, v.f)) set({ f: e.forecast, log: [...(v.log || []), ...(v.f ? [{ at: t, k: 'forecast', from: v.f, to: e.forecast }] : [])].slice(-10) });
+      if (e.previous && differs(e.previous, v.p)) set({ p: e.previous, log: [...(v.log || []), ...(v.p ? [{ at: t, k: 'previous', from: v.p, to: e.previous }] : [])].slice(-10) });
+    } else {
+      if (!v.f && e.forecast) set({ f: e.forecast, fLate: true });
+      if (!v.p && e.previous) set({ p: e.previous });
+      if (e.actual && !v.a) set({ a: e.actual, aAt: t });
+      if (e.actual && v.a && differs(e.actual, v.a2 || v.a)) set({ a2: e.actual, a2At: t });
+      if (e.previous && v.p && differs(e.previous, v.p2 || v.p)) set({ p2: e.previous });
+    }
+    const rev = { seenBefore: !!v.before, seenAt: v.at };
+    if (v.log?.length) rev.log = v.log;
+    if (v.movedFrom) rev.movedFrom = v.movedFrom;
+    if (v.p2 && differs(v.p2, v.p)) rev.previousNow = v.p2;
+    if (v.a) { rev.actualAt = v.aAt; if (v.a2 && differs(v.a2, v.a)) rev.actualNow = v.a2; }
+    return { ...e, forecast: v.f || e.forecast, previous: v.p || e.previous, actual: v.a || e.actual, rev };
+  });
+  for (const k in out) if (Date.parse(k.slice(k.lastIndexOf('|') + 1)) < t - CAL_KEEP) { delete out[k]; changed = true; }
+  return { store: out, events: shown, changed };
 }
 
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -256,6 +329,7 @@ export function createMacroHandler(dataDir, { log = () => {}, fetchImpl = (...a)
   let cal = load('calendar.json', { events: [], covered: [] });
   let cot = load('cot.json', { markets: {} });
   let tv = load('tradingview.json', { days: {}, events: {} });
+  let releases = load('releases.json', {}); // each event as it stood before its release, and what changed later
   const busy = {};
   const once = (k, fn) => (busy[k] ||= fn().finally(() => { busy[k] = null; }));
 
@@ -391,7 +465,9 @@ export function createMacroHandler(dataDir, { log = () => {}, fetchImpl = (...a)
     const HOLIDAY_WORDS = /holiday|christmas|new year|thanksgiving|independence|labou?r day|memorial|juneteenth|easter|good friday|boxing|national day|veterans|columbus|remembrance/i;
     const isDupHoliday = (e) => !e.actual && !e.forecast && (e.impact === 'holiday' || HOLIDAY_WORDS.test(e.title))
       && (holKeys.has(`${e.ccy}|${nyDay(Date.parse(e.t))}`) || holKeys.has(`${e.ccy}|${e.t.slice(0, 10)}`));
-    const events = [...[...ff, ...tvOutside].filter((e) => !isDupHoliday(e)), ...sched, ...hol].sort((a, b) => a.t.localeCompare(b.t));
+    const tr = trackReleases(releases, [...ff, ...tvOutside].filter((e) => !isDupHoliday(e)), today);
+    if (tr.changed) { releases = tr.store; save('releases.json', releases); }
+    const events = [...tr.events, ...sched, ...hol].sort((a, b) => a.t.localeCompare(b.t));
     // a slow-down from ForexFactory while what's saved is recent isn't worth a warning — just a quiet note
     const soft = cal.error && cal.limited && cal.updatedAt && now() - cal.updatedAt < 12 * HOUR;
     const errors = [soft ? null : cal.error && cal.limited ? `${cal.error}.` : cal.error, useTv && tvIn.length === 0 ? tv.error : null].filter(Boolean);
@@ -472,7 +548,9 @@ export function createMacroHandler(dataDir, { log = () => {}, fetchImpl = (...a)
       const d = cot.markets[c];
       if (d?.rows.length && !shown.has(c)) markets.push({ key: c, label: d.name.split(' - ')[0] || c, group: 'Yours', code: c, name: d.name, rows: d.rows, extra: true });
     }
-    return { markets, reportDate: cot.reportDate || latestDate() || null, nextRelease: cot.reportDate ? new Date(nextCotRelease(cot.reportDate)).toISOString() : null, updatedAt: cot.updatedAt || null, error: cot.error || null, refreshing, source: 'CFTC Commitments of Traders (Legacy, futures only)' };
+    const published = {};
+    for (const m of markets) for (const x of m.rows) published[x[0]] ||= cotPublished(x[0]);
+    return { markets, published, reportDate: cot.reportDate || latestDate() || null, nextRelease: cot.reportDate ? new Date(nextCotRelease(cot.reportDate)).toISOString() : null, updatedAt: cot.updatedAt || null, error: cot.error || null, refreshing, source: 'CFTC Commitments of Traders (Legacy, futures only)' };
   }
 
   async function catalog() {
@@ -500,8 +578,11 @@ export function createMacroHandler(dataDir, { log = () => {}, fetchImpl = (...a)
         const ccy = String(u.searchParams.get('ccy') || '').toUpperCase(), title = String(u.searchParams.get('title') || '');
         const tvTitle = title.replace(/ \([^)]*\)$/, '');
         const events = [...cal.events.filter((e) => e.ccy === ccy && e.title === title), ...Object.values(tv.events).filter((e) => e.ccy === ccy && e.title === tvTitle)]
-          .filter((e) => Date.parse(e.t) <= now()).sort((a, b) => a.t.localeCompare(b.t)).slice(-24);
-        return send(res, 200, { events });
+          .filter((e) => Date.parse(e.t) <= now()).sort((a, b) => a.t.localeCompare(b.t));
+        // one row per release: ForexFactory's when both list it
+        const by = new Map();
+        for (const e of events) { const k = e.t.slice(0, 13); if (!by.has(k) || e.src === 'ff') by.set(k, e); }
+        return send(res, 200, { events: trackReleases(releases, [...by.values()].slice(-24), now()).events });
       }
       if (req.method === 'GET' && route === '/cot') {
         const extra = (u.searchParams.get('extra') || '').split(',').map((c) => c.trim().toUpperCase()).filter((c) => CODE_RE.test(c)).slice(0, 20);

@@ -1,4 +1,5 @@
 import { StatLabel } from '../components/StatInfo';
+import StatRows from '../components/StatRows';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChartArea, ChartLine, ChartColumn, Trophy, Minus, TrendingDown, TrendingUp, Check, LayoutGrid, Plus, RotateCcw, Search, Undo2, X, ArrowUpRight, Pencil, Trash2, Copy } from 'lucide-react';
 import { useStore, useAccountTrades, navigate } from '../store/store';
@@ -21,7 +22,7 @@ import { CATEGORIES, WIDGETS, dashboardList, freeName, layoutFor, optionOf, pres
 import { IS_RFX, RFX_DASH_KEY } from '../lib/rfxHost';
 import {
   summarize, equityCurve, inRange, mostTraded, fmtShortDate, fmtDate, fmtTime12, fmtTime24, fmtHold, pfText, groupByDay, sortByEntry, pctChange,
-  WEEKDAYS, toDate, fmtMoney, keyOf, HOLD_CAP_SECONDS, money0, perfRatio, maxDrawdown, romad, ratioText, holdSeconds, datePresets, todayKey,
+  WEEKDAYS, toDate, fmtMoney, keyOf, sortByClose, money0, perfRatio, maxDrawdown, romad, ratioText, holdSeconds, datePresets, todayKey, closeDay,
 } from '../lib/stats';
 
 function previousRange(range, allTrades) {
@@ -199,7 +200,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      <DashGrid layout={layout} editing={editing} onChange={save} renderItem={renderItem} renderSettings={renderSettings} onRemove={remove} />
+      <StatRows trades={trades}><DashGrid layout={layout} editing={editing} onChange={save} renderItem={renderItem} renderSettings={renderSettings} onRemove={remove} /></StatRows>
 
       {libOpen && <WidgetLibrary layout={layout} onAdd={add} onRemove={remove} onClose={() => setLibOpen(false)} />}
       {manage && manage.mode !== 'delete' && <DashboardName {...manage} boards={boards} current={name} onClose={() => setManage(null)} />}
@@ -521,7 +522,7 @@ function Breakdown({ item, c }) {
       return keys.map((k) => ({ label: k, list: m.get(k) }));
     };
     switch (item.id) {
-      case 'weekday': return by((t) => WEEKDAYS[toDate(t.entry).getDay()], [1, 2, 3, 4, 5, 6, 0].map((d) => WEEKDAYS[d]));
+      case 'weekday': return by((t) => WEEKDAYS[toDate(closeDay(t)).getDay()], [1, 2, 3, 4, 5, 6, 0].map((d) => WEEKDAYS[d]));
       case 'hour': return by((t) => `${String(toDate(t.entry).getHours()).padStart(2, '0')}:00`).sort((a, b) => a.label.localeCompare(b.label));
       case 'holdDur': return by((t) => HOLD_BUCKETS.find(([max]) => holdSeconds(t) < max)[1], HOLD_BUCKETS.map((b) => b[1]));
       case 'symbols': return by((t) => t.symbol).sort((a, b) => b.list.length - a.list.length);
@@ -539,6 +540,7 @@ function Breakdown({ item, c }) {
   return (
     <Frame title={WIDGETS[item.id].name}>
       {rows.length ? bars : <div className="w-empty">{item.id === 'tags' ? 'No tagged trades in this view' : 'Nothing to show'}</div>}
+      {item.id === 'tags' && metric !== 'winRate' && trades.some((t) => t.tags?.length > 1) && <div className="muted" style={{ fontSize: 12.5, marginTop: 12 }}>A trade with two tags counts under both, so these add up to more than your total.</div>}
       {item.id === 'symbols' && (
         <div className="row between muted" style={{ fontSize: 12.5, marginTop: 16 }}>
           <span>Largest win <Private className="pos">{fmtMoney(s.largestWin, { sign: true })}</Private></span>
@@ -569,7 +571,7 @@ function CrossAnalysis({ item, c }) {
     for (const t of trades) {
       if (!by.has(t.symbol)) by.set(t.symbol, { symbol: t.symbol, n: 0, cells: cols.map(() => ({ pnl: 0, n: 0, wins: 0 })) });
       const r = by.get(t.symbol);
-      const cell = r.cells[of(toDate(t.entry))];
+      const cell = r.cells[of(toDate(closeDay(t)))];
       cell.pnl += t.pnl; cell.n += 1; if (t.pnl > 0) cell.wins += 1; r.n += 1;
     }
     return [...by.values()].sort((a, b) => b.n - a.n);
@@ -626,11 +628,11 @@ function HoldTime({ s }) {
         ].map(([k, label, icon, avg, med, n]) => {
           const ex = s.holdExcluded[k];
           return (
-            <div key={k} className="hold-card" title={`Average excludes trades held over ${HOLD_CAP_SECONDS / 3600}h. Median uses every trade.`}>
+            <div key={k} className="hold-card" title="Mean and median include every valid duration, including overnight trades.">
               <div className="h">{icon} {label}</div>
               <div className="v">{fmtHold(avg)}</div>
               <div className="n">{n} trade{n === 1 ? '' : 's'} · median {fmtHold(med)}</div>
-              {ex > 0 && <div className="n" style={{ color: 'var(--warn)', marginTop: 3 }}>{ex} held &gt;{HOLD_CAP_SECONDS / 3600}h excluded</div>}
+              {ex > 0 && <div className="n" style={{ color: 'var(--warn)', marginTop: 3 }}>{ex} invalid durations excluded</div>}
             </div>
           );
         })}
@@ -764,7 +766,7 @@ function runs(results) {
 }
 
 function StreaksPanel({ trades }) {
-  const asc = useMemo(() => sortByEntry(trades, 'asc'), [trades]);
+  const asc = useMemo(() => sortByClose(trades), [trades]);
   const t = runs(asc.map((x) => x.pnl));
   const d = runs([...groupByDay(trades)].reverse().map((x) => x.net));
   const last = asc.slice(-24);

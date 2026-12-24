@@ -33,7 +33,13 @@ export function roninScore(trades, initial = 50000) {
     consistency: s.net > 0 ? clamp(((1 - best / s.net) / 0.7) * 100) : clamp(greenRate * 50),
   };
   const score = trades.length ? RONIN_PARTS.reduce((sum, p) => sum + parts[p.key] * p.weight, 0) / 100 : 0;
-  return { score, parts, values, trades: trades.length, days: days.length, net: s.net, maxDD: dd, bestDay: best, avgWin: s.avgWin || 0, avgLoss: avgLoss, netUp: s.net > 0, greenRate };
+  // What a trade makes on average, and the win rate this win and loss size needs just to break even.
+  const needWin = avgLoss && s.avgWin > 0 ? (avgLoss / (avgLoss + s.avgWin)) * 100 : null;
+  const gross = s.net + s.fees;
+  // This view against itself: the older half and the newer half, so a style is only compared with its own past.
+  const order = [...trades].sort((a, b) => String(a.exit || a.entry).localeCompare(String(b.exit || b.entry))), mid = Math.floor(order.length / 2);
+  const halves = order.length >= 40 ? [summarize(order.slice(0, mid)).avgTrade, summarize(order.slice(mid)).avgTrade] : null;
+  return { expectancy: s.avgTrade, needWin, fees: s.fees, feeShare: gross > 0 ? (s.fees / gross) * 100 : null, halves, sample: trades.length < 20 ? 'early' : trades.length < 100 ? 'fair' : 'good', score, parts, values, trades: trades.length, days: days.length, net: s.net, maxDD: dd, bestDay: best, avgWin: s.avgWin || 0, avgLoss: avgLoss, netUp: s.net > 0, greenRate };
 }
 
 const money = (v) => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v)).toLocaleString()}`;

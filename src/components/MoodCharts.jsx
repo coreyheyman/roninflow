@@ -137,11 +137,12 @@ export function MoodPerfWidget({ item, c }) {
                   <span className="muted"> vs </span>
                   <b>1–2</b> <Private className={compare.low.avgDay >= 0 ? 'pos' : 'neg'}>{compactMoney(compare.low.avgDay)}/day</Private>
                   <span className="muted"> ({Math.round(compare.low.winRate)}%)</span>
+                  <span className="muted" title={`${compare.high.days} days rated 4–5 and ${compare.low.days} rated 1–2.${compare.hours ? ' You also started at different times of day, which can explain part of it.' : ''}${data.lateDays ? ` ${data.lateDays} were rated after the first trade.` : ''}`}> · {compare.strength === 'few' ? `only ${compare.high.days} and ${compare.low.days} days, too few to say` : compare.strength === 'even' ? 'within your normal swings' : 'larger than your normal swings'}{compare.hours ? ' · different start times' : ''}</span>
                 </span>
               ) : (
                 <span className="muted">{loggedDays} logged session{loggedDays === 1 ? '' : 's'}</span>
               )}
-              {unloggedDays > 0 && <span className="muted">{unloggedDays} unlogged</span>}
+              {unloggedDays > 0 && <span className="muted" title="Days without a rating are left out, not counted as neutral">{unloggedDays} not rated</span>}
             </div>
           </>
         )}

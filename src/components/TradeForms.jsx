@@ -5,12 +5,13 @@ import { Trash, Pencil, ImagePlus, Clock, Check, X, Plus, MessageCircle, Chevron
 import { HOST, WindowControls } from './HostWindow';
 import { useStore } from '../store/store';
 import { Modal, ModalHead, Drawer, Money, Stars, Seg, useToast, Confirm, fileToDataUrl } from './ui';
-import { computePnl, fmtDate, fmtTime12, fmtDateTime, fmtHold, holdSeconds, POINT_VALUE, pad, fmtMoney, fmtPx } from '../lib/stats';
+import { closeDay, computePnl, fmtDate, fmtTime12, fmtDateTime, fmtHold, holdSeconds, POINT_VALUE, pad, fmtMoney, fmtPx } from '../lib/stats';
 import { BlockerPicker, LabelListEditor } from './Playbook';
 import { Lightbox } from './Gallery';
 import { shotSrc } from '../lib/shotMatch';
 import { IS_VIEWER } from '../lib/shareMode';
 import ExecChart from './ExecChart';
+import { AroundTrade, Decisions, OrderTrail, PlanFields, RuleCheck, ShotFacts } from './TradeRecord';
 import { askCoachAboutImage } from '../lib/askCoach';
 import { buildReviewContext } from '../lib/coach';
 
@@ -230,6 +231,7 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
   }, [siblings, onNavigate]);
   const wide = useWide() && !embed; // in the chart window the chart is right there — no floating chart
   useEffect(() => { document.querySelectorAll('.drawer .drawer-scroll').forEach((el) => el.scrollTo?.(0, 0)); }, [trade?.id]);
+  const [shotOpen, setShotOpen] = useState(-1);
   if (!trade || !live) return null;
   const t = live;
   const up = (patch) => updateTrade(t.id, patch);
@@ -259,17 +261,16 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
     onClose();
   };
   const askAboutShot = (src) => {
-    const day = t.entry.slice(0, 10);
-    const dayTrades = state.trades.filter((x) => x.accountId === t.accountId && x.entry.slice(0, 10) === day);
+    const day = closeDay(t);
+    const dayTrades = state.trades.filter((x) => x.accountId === t.accountId && closeDay(x) === day);
     const label = `${t.symbol} ${t.direction} · ${fmtDate(t.entry)} ${fmtTime12(t.entry)}`;
     askCoachAboutImage({
       src,
       title: `Chart · ${label}`,
       text: `This is the chart for my ${t.symbol} ${t.direction} trade on ${fmtDate(t.entry)} at ${fmtTime12(t.entry)} (${fmtMoney(t.pnl, { sign: true })}), with my execution, market structure and order flow. Was the entry and exit well placed relative to the structure and order flow? What should I have done differently?`,
-      focus: { ...buildReviewContext(state, { kind: 'day', label: fmtDate(t.entry), date: day, trades: dayTrades }), focusTrade: { time: t.entry, exit: t.exit, symbol: t.symbol, side: t.direction, qty: t.qty, entryPrice: t.entryPrice, exitPrice: t.exitPrice, pnl: t.pnl, edgeBlockers: t.blockers, tags: t.tags, notes: t.notes || undefined } },
+      focus: { ...buildReviewContext(state, { kind: 'day', label: fmtDate(day), date: day, trades: dayTrades }), focusTrade: { time: t.entry, exit: t.exit, symbol: t.symbol, side: t.direction, qty: t.qty, entryPrice: t.entryPrice, exitPrice: t.exitPrice, pnl: t.pnl, edgeBlockers: t.blockers, tags: t.tags, notes: t.notes || undefined } },
     }).catch(() => {});
   };
-  const [shotOpen, setShotOpen] = useState(-1);
   const addShots = async (e) => {
     const files = [...(e.target.files || [])];
     const urls = await Promise.all(files.map((f) => fileToDataUrl(f)));
@@ -343,6 +344,9 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
               </div>
             </div>
           )}
+          <OrderTrail t={t} />
+          <AroundTrade t={t} />
+          <PlanFields t={t} up={up} />
           <div className="field">
             <label className="label">Strategy</label>
             <select className="select" value={t.strategyId || ''} onChange={(e) => up({ strategyId: e.target.value || null })}>
@@ -351,6 +355,7 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
             </select>
             {state.strategies.length === 0 && <a href="#/strategy" className="muted" style={{ fontSize: 12, marginTop: 6 }}>Create a strategy →</a>}
           </div>
+          <RuleCheck t={t} up={up} />
           <div className="field">
             <label className="label">Tags</label>
             <TagPicker value={t.tags || []} onChange={(tags) => up({ tags })} />
@@ -368,6 +373,7 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
             <label className="label">Notes</label>
             <textarea className="textarea" style={{ minHeight: 120 }} value={t.notes || ''} onChange={(e) => up({ notes: e.target.value })} placeholder="What was the setup? Did you follow your plan?" />
           </div>
+          <Decisions t={t} up={up} />
           <div className="field">
             <label className="label row between"><span>Screenshots</span>
               <button className="btn xs" data-edit onClick={() => fileRef.current?.click()}><ImagePlus size={13} /> Add</button>
@@ -379,6 +385,7 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
                   <button type="button" className="shot-open" title="Open (zoom with the wheel or a pinch)" onClick={() => setShotOpen(i)}><img src={src} alt="" style={{ width: '100%', display: 'block', borderRadius: 'var(--r)', border: '1px solid var(--border)' }} /></button>
                   <button className="close-x" style={{ position: 'absolute', top: 6, right: 6 }} onClick={() => up({ screenshots: t.screenshots.filter((_, j) => j !== i) })}><X size={12} /></button>
                   <button className="btn xs shot-ask" data-edit onClick={() => askAboutShot(src)} title="Ask coach about this chart"><MessageCircle size={12} /> Ask coach</button>
+                  <ShotFacts t={t} shot={shot} />
                 </div>
               ); })}
               {!t.screenshots?.length && <div className="muted2" style={{ fontSize: 13 }}>No screenshots yet</div>}

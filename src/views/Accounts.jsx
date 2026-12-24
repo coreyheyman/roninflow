@@ -5,8 +5,8 @@ import { Seg, Popover, Modal, ModalHead, Money, Private, TrendBadge, Confirm, us
 import { PnlChart } from '../components/Charts';
 import ImportModal from '../components/ImportModal';
 import { useAtasSync } from '../components/AtasSync';
-import { summarize, equityCurve, fmtDate, fmtShortDate, fmtMoney, fmtCompact, groupByDay, fmtTime12, todayKey, inRange, money0 } from '../lib/stats';
-import { accountCost, accountBought, portfolioStats } from '../lib/accountStats';
+import { summarize, equityCurve, fmtDate, fmtShortDate, fmtMoney, fmtCompact, groupByDay, fmtTime12, todayKey, inRange, money0, uid, wallClock } from '../lib/stats';
+import { accountCost, accountBought, portfolioStats, FEE_KINDS, feeLog, costsIn } from '../lib/accountStats';
 import { accountBalanceInfo } from '../lib/balance';
 import { accountDrawdown, DD_TYPES, ddTypeOf, ddTypeLabel, floorSeries } from '../lib/accountDD';
 import { profilesOf, riskSourceOf, matchingProfiles } from '../lib/playbook';
@@ -46,7 +46,7 @@ function limitGuides(a, floors, bars = false) {
   ];
 }
 
-const cleanCost = (f) => ({ ...f, cost: f.cost === '' ? 0 : Number(f.cost) || 0, fees: f.fees === '' ? 0 : Number(f.fees) || 0 });
+const cleanCost = (f) => ({ ...f, feeLog: (f.feeLog || []).filter((x) => Number(x.amount) > 0).map((x) => ({ ...x, amount: Number(x.amount) })), cost: f.cost === '' ? 0 : Number(f.cost) || 0, fees: f.fees === '' ? 0 : Number(f.fees) || 0 });
 
 function CostFields({ f, setF }) {
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -55,6 +55,17 @@ function CostFields({ f, setF }) {
       <div className="field"><label className="label">Account cost (USD)</label><input className="input" type="number" min="0" step="0.01" value={f.cost ?? ''} onChange={set('cost')} placeholder="e.g. 149" /></div>
       <div className="field"><label className="label">Resets / activation fees (USD)</label><input className="input" type="number" min="0" step="0.01" value={f.fees ?? ''} onChange={set('fees')} placeholder="0" /></div>
       <div className="field"><label className="label">Purchase date</label><input className="input" type="date" value={f.purchasedAt || ''} onChange={set('purchasedAt')} /></div>
+      <div className="field full">
+        <label className="label row between"><span>Later fees <span className="muted" style={{ fontWeight: 400 }}>resets, activation, monthly, each on its own date</span></span>
+          <button type="button" className="btn xs" onClick={() => setF((x) => ({ ...x, feeLog: [...(x.feeLog || []), { id: uid('f'), date: todayKey(), kind: 'Reset', amount: '' }] }))}><Plus size={12} /> Add fee</button></label>
+        {(f.feeLog || []).map((x) => { const upd = (patch) => setF((y) => ({ ...y, feeLog: y.feeLog.map((z) => (z.id === x.id ? { ...z, ...patch } : z)) })); return (
+          <div key={x.id} className="row gap6" style={{ marginTop: 6 }}>
+            <input className="input" type="date" style={{ width: 150 }} value={x.date || ''} onChange={(e) => upd({ date: e.target.value })} aria-label="Fee date" />
+            <select className="select" value={x.kind} onChange={(e) => upd({ kind: e.target.value })} aria-label="Kind of fee">{FEE_KINDS.map((k) => <option key={k}>{k}</option>)}</select>
+            <input className="input" type="number" min="0" step="0.01" value={x.amount} onChange={(e) => upd({ amount: e.target.value })} placeholder="Amount" aria-label="Fee amount" />
+            <button type="button" className="icon-btn" title="Remove" onClick={() => setF((y) => ({ ...y, feeLog: y.feeLog.filter((z) => z.id !== x.id) }))}><Trash size={13} /></button>
+          </div>); })}
+      </div>
     </>
   );
 }
@@ -63,13 +74,13 @@ function CostFields({ f, setF }) {
 function CostModal({ account, onClose }) {
   const { updateAccount } = useStore();
   const toast = useToast();
-  const [f, setF] = useState(() => ({ cost: account.cost ?? '', fees: account.fees ?? '', purchasedAt: accountBought(account) || todayKey() }));
+  const [f, setF] = useState(() => ({ cost: account.cost ?? '', fees: account.fees ?? '', feeLog: account.feeLog || [], purchasedAt: accountBought(account) || todayKey() }));
   return (
     <Modal open onClose={onClose} width={560}>
       <ModalHead title="Account cost" sub={account.name || account.id} onClose={onClose} />
       <div className="modal-body form-grid"><CostFields f={f} setF={setF} /></div>
       <div className="modal-foot">
-        <span className="muted" style={{ fontSize: 12.5 }}>Total: <b style={{ color: 'var(--fg)', fontWeight: 500 }}>{fmtMoney((Number(f.cost) || 0) + (Number(f.fees) || 0))}</b></span>
+        <span className="muted" style={{ fontSize: 12.5 }}>Total: <b style={{ color: 'var(--fg)', fontWeight: 500 }}>{fmtMoney(accountCost(f))}</b></span>
         <div className="grow" />
         <button className="btn" onClick={onClose}>Cancel</button>
         <button className="btn white" onClick={() => { updateAccount(account.id, cleanCost(f)); toast('Account cost saved'); onClose(); }}>Save</button>
@@ -105,7 +116,7 @@ function AccountForm({ open, onClose, account }) {
     <Modal open={open} onClose={onClose} width={620}>
       <ModalHead title={account ? 'Edit account' : 'Add account'} sub="Track a prop-firm challenge, funded or personal account" onClose={onClose} />
       <div className="modal-body form-grid">
-        <div className="field full"><label className="label">Account ID / name</label><input className="input" disabled={!!account} value={f.name} onChange={set('name')} placeholder="e.g. PA-50K-12345" />{dupe && <span className="neg" style={{ fontSize: 12, marginTop: 4 }}>An account with this ID already exists</span>}</div>
+        <div className="field full"><label className="label">{account ? 'Display name' : 'Account ID / name'}</label><input className="input" value={f.name} onChange={set('name')} placeholder="e.g. PA-50K-12345" />{dupe && <span className="neg" style={{ fontSize: 12, marginTop: 4 }}>An account with this ID already exists</span>}{account && <span className="muted" style={{ fontSize: 12, marginTop: 4 }}>Only changes what you see. Trades, limits and syncing go by the account number {account.id}.{state.accounts.some((a) => a.id !== account.id && (a.name || a.id) === f.name.trim()) ? ' Another account already shows this name.' : ''}</span>}</div>
         <div className="field full"><label className="label">Prop firm <span className="muted" style={{ fontWeight: 400 }}>(optional)</span></label>
           <select className="select" value={firmSel} onChange={(e) => setF((x) => ({ ...x, firm: e.target.value }))}>
             <option value="">None / other</option>
@@ -145,7 +156,7 @@ function AccountForm({ open, onClose, account }) {
       </div>
       <div className="modal-foot">
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn white" disabled={!f.name.trim() || dupe} onClick={() => { const g = { ...cleanCost(f), firm: firmSel || undefined }; const id = account ? account.id : f.name.trim(); if (account) updateAccount(account.id, g); else addAccount({ ...g, name: f.name.trim(), id }); saveRisk(id); toast(account ? 'Account updated' : 'Account added'); onClose(); }}>{account ? 'Save' : 'Add account'}</button>
+        <button className="btn white" disabled={!f.name.trim() || dupe} onClick={() => { const g = { ...cleanCost(f), firm: firmSel || undefined }; const id = account ? account.id : f.name.trim(); if (account) updateAccount(account.id, { ...g, name: f.name.trim() }); else addAccount({ ...g, name: f.name.trim(), id }); saveRisk(id); toast(account ? 'Account updated' : 'Account added'); onClose(); }}>{account ? 'Save' : 'Add account'}</button>
       </div>
     </Modal>
   );
@@ -188,9 +199,11 @@ function LiveBalance({ a, big = false }) {
   const when = mins < 2 ? 'live' : mins < 60 ? `${mins} min ago` : mins < 1440 ? `${Math.round(mins / 60)} h ago` : fmtDate(b.at);
   return (
     <div className={`live-bal ${big ? 'big' : ''}`} onClick={(e) => e.stopPropagation()}>
-      <span className="muted">ATAS balance</span>
+      <span className="muted">Live balance</span>
       <b><Private>{fmtMoney(live)}</Private></b>
       <span className="muted2">({when}{b.openPnl ? <> · open P&L <Private>{fmtMoney(Number(b.openPnl), { sign: true })}</Private></> : null})</span>
+      {info?.paidOut > 0 && <span className="muted" title="Paid payouts that came out of this balance. They lower the account, but they aren’t trading losses.">· paid out <Private>{fmtMoney(info.paidOut)}</Private></span>}
+      {mins > 1440 * 3 && <span className="warn">· not updated for {Math.round(mins / 1440)} days</span>}
       {info && (info.gap
         ? <span className="warn" title="Net P&L is calculated from the balance. This is the part the journal's trades don't account for (missing fills, fees charged to the account…).">· trades <Private>{fmtMoney(info.tradeNet)}</Private>, balance adj. <Private>{fmtMoney(info.gap, { sign: true })}</Private></span>
         : <span className="pos">· matches the journal's trades</span>)}
@@ -252,13 +265,10 @@ function AccountDetail({ a, onClose }) {
   const net = s.net + (accountBalanceInfo(state, a.id)?.gap || 0);
   const toast = useToast();
   const [mode, setMode] = useState('area');
-  const [syncing, setSyncing] = useState(false);
+  const live = useAtasSync();
+  const read = state.settings.sync?.balances?.[a.id]?.at;
   const dd = accountDrawdown(state, a);
   const worstDay = days.reduce((m, d) => Math.min(m, d.net), 0);
-  const sync = () => {
-    setSyncing(true);
-    setTimeout(() => { updateAccount(a.id, { lastSync: new Date().toISOString() }); setSyncing(false); toast('Account synced — journal is up to date'); }, 900);
-  };
   const Bar = ({ label, v, max, color }) => (
     <div className="col gap6 grow">
       <div className="row between" style={{ fontSize: 12.5 }}><span className="muted">{label}</span><Private>{fmtMoney(v, { dp: 0 })} / {fmtMoney(max, { dp: 0 })}</Private></div>
@@ -270,7 +280,7 @@ function AccountDetail({ a, onClose }) {
       <div className="modal-head" style={{ padding: '30px 32px 6px' }}>
         <div>
           <div className="modal-title" style={{ fontSize: 21 }}>{a.name}</div>
-          <div style={{ fontSize: 12.5, marginTop: 8, fontWeight: 500 }}>{a.status === 'Active' ? 'Live' : a.status}{a.lastSync && <span className="muted" style={{ fontWeight: 400 }}> · Last synced {fmtDate(a.lastSync)} {fmtTime12(a.lastSync)}</span>}</div>
+          <div style={{ fontSize: 12.5, marginTop: 8, fontWeight: 500 }}>{a.status === 'Active' ? 'Live' : a.status}<span className="muted" style={{ fontWeight: 400 }}> · {read ? `balance last read ${fmtDate(wallClock(read))} at ${fmtTime12(wallClock(read))}` : 'no live balance from a platform'}</span></div>
         </div>
         <CloseX onClick={onClose} />
       </div>
@@ -283,7 +293,7 @@ function AccountDetail({ a, onClose }) {
           <span className="muted">Initial Balance:</span>
           <b style={{ fontWeight: 500 }}><Private>{fmtMoney(a.initial)}</Private></b>
           <div className="grow" />
-          <button className="btn sm" onClick={sync} disabled={syncing}>{syncing ? <><RefreshCw size={13} className="spin" /> Syncing…</> : 'Sync Now'}</button>
+          <button className="btn sm" onClick={live.open} title="See what each platform last sent"><RefreshCw size={13} /> Sync status</button>
           <button className={`btn sm limits-btn ${showLimits ? 'on' : ''}`} onClick={() => setSetting('acctLimits', !showLimits)} title="Show the profit target and max-loss lines on the charts"><Target size={13} /> Limits</button>
           <Seg icon value={mode} onChange={setMode} options={[{ value: 'area', icon: ChartArea }, { value: 'line', icon: ChartLine }, { value: 'bar', icon: ChartColumn }]} />
         </div>
@@ -325,8 +335,9 @@ function AccountStats({ onCost }) {
     const payouts = (state.payouts || []).filter((x) => inR(x.date));
     const trades = state.trades.filter((t) => inRange(t, range));
     const accounts = state.accounts
-      .filter((a) => inR(accountBought(a)) || payouts.some((x) => x.accountId === a.id) || trades.some((t) => t.accountId === a.id))
-      .map((a) => (inR(accountBought(a)) ? a : { ...a, cost: 0, fees: 0, _boughtBefore: true }));
+      
+      .filter((a) => inR(accountBought(a)) || feeLog(a).some((f) => inR(f.date)) || payouts.some((x) => x.accountId === a.id) || trades.some((t) => t.accountId === a.id))
+      .map((a) => ({ ...costsIn(a, inR), ...(inR(accountBought(a)) ? {} : { _boughtBefore: true }) }));
     const out = portfolioStats(accounts, payouts, trades);
     const bought = accounts.filter((a) => !a._boughtBefore);
     const decided = bought.filter((a) => ['Passed', 'Funded', 'Breached'].includes(a.status));
@@ -374,7 +385,7 @@ function AccountStats({ onCost }) {
                   <td style={{ fontWeight: 500 }}>{r.a.name || r.a.id}</td>
                   <td><span className={`status ${r.a.status}`}>{r.a.status}</span></td>
                   <td className="muted">{accountBought(r.a) ? fmtDate(accountBought(r.a)) : '—'}</td>
-                  <td>{r.a._boughtBefore ? <span className="muted2" title="Bought before this period">earlier</span> : r.cost ? <M v={-r.cost} /> : <span className="muted2">—</span>}</td>
+                  <td>{r.a._boughtBefore && !r.cost ? <span className="muted2" title="Bought before this period">earlier</span> : r.cost ? <M v={-r.cost} /> : <span className="muted2">—</span>}</td>
                   <td>{r.paid ? <span className="pos"><M v={r.paid} /></span> : <span className="muted2">—</span>}{r.pending > 0 && <span className="warn" style={{ fontSize: 11.5, marginLeft: 6 }}>+<M v={r.pending} /> pending</span>}</td>
                   <td className={toneOf(r.net)}>{r.cost || r.paid ? <M v={r.net} sign /> : <span className="muted2">—</span>}</td>
                   <td className={r.roi == null ? '' : toneOf(r.roi)}>{pct(r.roi)}</td>
@@ -453,7 +464,7 @@ export default function Accounts() {
       <AccountForm open={!!editing} account={editing} onClose={() => setEditing(null)} />
       {open && <AccountDetail a={open} onClose={() => setOpenId(null)} />}
       {costFor && <CostModal account={costFor} onClose={() => setCostFor(null)} />}
-      <Confirm open={!!del} title={`Delete ${del?.name}?`} body="The account and all of its trades will be removed from your journal." onCancel={() => setDel(null)} onConfirm={() => { deleteAccount(del.id); setDel(null); toast('Account deleted'); }} />
+      <Confirm open={!!del} title={`Delete ${del?.name}?`} body="The account and all of its trades will be removed from your journal. Its payouts stay, so your totals don’t change." onCancel={() => setDel(null)} onConfirm={() => { deleteAccount(del.id); setDel(null); toast('Account deleted'); }} />
     </div>
   );
 }

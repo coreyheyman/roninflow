@@ -1,3 +1,4 @@
+import StatRows from '../components/StatRows';
 import { StatLabel } from '../components/StatInfo';
 import { Lightbox } from '../components/Gallery';
 import { useMemo, useState } from 'react';
@@ -11,7 +12,8 @@ import { Seg, Modal, Popover, Money, Confirm, useToast, fileToDataUrl, CloseX } 
 import { PnlChart } from '../components/Charts';
 import { TradeDrawer } from '../components/TradeForms';
 import RichText from '../components/RichText';
-import { summarize, equityCurve, fmtDate, fmtTime12, pfText, sortByEntry } from '../lib/stats';
+import { adherenceStats, missedSetups, versionAt } from '../lib/playbookRecord';
+import { closeDay, summarize, equityCurve, fmtDate, fmtTime12, pfText, sortByEntry } from '../lib/stats';
 
 const CATEGORIES = ['Scalping', 'Day trading', 'Swing trading', 'Breakout', 'Reversal', 'Trend following', 'Mean reversion', 'Momentum', 'Opening range', 'Other'];
 const TIMEFRAMES = ['15s', '1m', '2m', '3m', '5m', '15m', '30m', '1h', '4h', 'Daily'];
@@ -312,7 +314,7 @@ function Strategies({ lookback, setLookback }) {
   const caption = LOOKBACKS.find((l) => l.value === lookback)?.label;
   const rows = useMemo(() => {
     const from = fromKey(lookback);
-    const inRange = all.filter((t) => String(t.entry).slice(0, 10) >= from);
+    const inRange = all.filter((t) => closeDay(t) >= from);
     return state.strategies.filter((s) => !cat || s.category === cat).map((s) => {
       const trades = inRange.filter((t) => t.strategyId === s.id);
       const st = summarize(trades);
@@ -323,7 +325,7 @@ function Strategies({ lookback, setLookback }) {
   const best = [...ranked].sort((a, b) => b.ev - a.ev)[0];
   const worst = [...ranked].sort((a, b) => a.ev - b.ev)[0];
   const sel = statsOf && rows.find((r) => r.s.id === statsOf);
-  const unassigned = useMemo(() => { const from = fromKey(lookback); return all.filter((t) => String(t.entry).slice(0, 10) >= from && !state.strategies.some((s) => s.id === t.strategyId)).length; }, [all, state.strategies, lookback]);
+  const unassigned = useMemo(() => { const from = fromKey(lookback); return all.filter((t) => closeDay(t) >= from && !state.strategies.some((s) => s.id === t.strategyId)).length; }, [all, state.strategies, lookback]);
   return (
     <div className="col gap16">
       <div className="toolbar">
@@ -411,6 +413,37 @@ function Strategies({ lookback, setLookback }) {
   );
 }
 
+/** Rules followed against broken, risk taken against planned, skipped setups and past versions of the rules. */
+function StrategyRecord({ s, trades }) {
+  const { state } = useStore();
+  const a = useMemo(() => adherenceStats(trades), [trades]);
+  const missed = useMemo(() => missedSetups(state.diary, s.id), [state.diary, s.id]);
+  const past = [...(s.versions || [])].reverse(), checked = a.followed.n + a.partly.n;
+  const few = Math.min(a.followed.n, a.partly.n) < 15;
+  return (
+    <div className="dash-grid">
+      <div className="panel">
+        <div className="card-title" style={{ marginBottom: 10 }}>Sticking to it</div>
+        {!checked ? <div className="muted">Open a trade and tick its rules. Each trade is judged by the rules as they were when you took it.</div> : <div className="col gap8" style={{ fontSize: 13.5 }}>
+          <div>All rules followed: <b>{a.followed.n}</b> trade{a.followed.n === 1 ? '' : 's'}{a.followed.n > 0 && <>, <Money v={a.followed.each} colored /> each</>}</div>
+          <div>One or more broken: <b>{a.partly.n}</b> trade{a.partly.n === 1 ? '' : 's'}{a.partly.n > 0 && <>, <Money v={a.partly.each} colored /> each</>}</div>
+          {few && a.partly.n > 0 && a.followed.n > 0 && <div className="muted">Fewer than 15 trades on one side, so the difference only describes these trades.</div>}
+          {a.broken.slice(0, 3).map((b) => <div key={b.text} className="muted">Broken {b.n}×: {b.text} (<Money v={b.pnl} colored />)</div>)}
+          {a.unchecked > 0 && <div className="muted">{a.unchecked} trade{a.unchecked === 1 ? '' : 's'} not checked.</div>}
+        </div>}
+        {a.risk.n > 0 && <div className="muted" style={{ marginTop: 10, fontSize: 13 }}>Average risk to the first stop: <Money v={a.risk.avgPlanned} />, average result {a.risk.avgR.toFixed(2)}R over {a.risk.n} trade{a.risk.n === 1 ? '' : 's'}{a.risk.over ? `. ${a.risk.over} lost more than the stop allowed` : ''}.</div>}
+      </div>
+      <div className="panel">
+        <div className="card-title" style={{ marginBottom: 10 }}>Skipped setups</div>
+        {!missed.length && <div className="muted">None written down. Add them on a diary day.</div>}
+        {missed.slice(0, 8).map((m) => <a key={m.id} href={`#/diary/${m.date}`} className="rec-line"><span className="muted">{fmtDate(m.date)}</span><b>{m.symbol} {m.direction}</b><span className="grow">{m.why}{m.note ? `. ${m.note}` : ''}</span></a>)}
+        {past.length > 0 && <details className="rec-orig" style={{ marginTop: 14 }}><summary>Rules version {s.version}, {past.length} earlier</summary>
+          {past.map((v) => <div key={v.v} style={{ marginTop: 8 }}><b>Version {v.v}</b> <span className="muted">{v.from ? `from ${fmtDate(v.from)}` : 'the first'}</span>{versionAt({ ...v, version: v.v, versionAt: v.from, versions: [] }, '9999').rules.map(([k, text]) => <div key={k + text} className="muted">{k}: {text}</div>)}</div>)}</details>}
+      </div>
+    </div>
+  );
+}
+
 function StrategyDetail({ id }) {
   const { state, deleteStrategy } = useStore();
   const toast = useToast();
@@ -441,8 +474,9 @@ function StrategyDetail({ id }) {
         {s.rr && <span className="chip on">R:R {s.rr}</span>}
       </div>
       <div className="col gap16" style={{ marginBottom: 22 }}>
-        <GroupStats trades={trades} empty="Assign trades to this strategy from the Trading Journal (open a trade → Strategy)." />
+        <StatRows trades={trades}><GroupStats trades={trades} empty="Assign trades to this strategy from the Trading Journal (open a trade → Strategy)." /></StatRows>
       </div>
+      <StrategyRecord s={s} trades={trades} />
       <div className="dash-grid">
         <div className="panel">
           <div className="panel-head"><div className="card-title">Pre-trade checklist</div>{checked.length > 0 && <button className="btn xs" onClick={() => setChecked([])}>Reset</button>}</div>

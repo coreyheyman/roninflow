@@ -4,9 +4,10 @@ import { useStore, navigate } from '../store/store';
 import { Modal, ModalHead, Popover, useToast, fileToDataUrl } from '../components/ui';
 import { CoachLogo } from '../components/Layout';
 import { takePendingAsk } from '../lib/askCoach';
-import { localAnswer, askAI, buildContext } from '../lib/coach';
+import { localAnswer, askAI, buildContext, coachSystemPrompt } from '../lib/coach';
 import { PROVIDERS, providerConfig } from '../lib/ai';
 import CoachSettings from '../components/CoachSettings';
+import Evidence from '../components/Evidence';
 import { uid, inRange, datePresets } from '../lib/stats';
 import { filterScope, filterCount, describeScope, EMPTY_FILTERS, ANY, NONE } from '../lib/coachScope';
 import { playbookOf } from '../lib/playbook';
@@ -83,7 +84,13 @@ function useCoach() {
     setBusy(false);
     return { id };
   };
-  return { state, ctx, setCtx, busy, send, scopeTrades };
+  /** The exact text an AI provider gets with the next question, apart from the question itself. */
+  const outgoing = (chatId) => {
+    const c = state.chats.find((x) => x.id === chatId);
+    const context = withScope(c?.focus ? { ...buildContext(state, scopeTrades), reviewFocus: c.focus } : buildContext(state, scopeTrades));
+    return { system: coachSystemPrompt({ name: state.user.name, tone: state.settings.coach.tone, context }), history: (c?.messages || []).slice(-10).map(({ role, content }) => ({ role, content })) };
+  };
+  return { state, ctx, setCtx, busy, send, scopeTrades, outgoing };
 }
 
 
@@ -255,7 +262,7 @@ function Thread({ chat, busy }) {
 }
 
 export default function Coach({ sub }) {
-  const { state, ctx, setCtx, busy, send, scopeTrades } = useCoach();
+  const { state, ctx, setCtx, busy, send, scopeTrades, outgoing } = useCoach();
   const { setChats, setTemplates, setSetting, update } = useStore();
   const [chatId, setChatId] = useState(null);
   const [q, setQ] = useState('');
@@ -264,6 +271,7 @@ export default function Coach({ sub }) {
   const [tplPage, setTplPage] = useState(0);
   const [addTpl, setAddTpl] = useState(null);
   const [settingsOpen, setSettingsOpen] = useState(sub === 'settings');
+  const [sending, setSending] = useState(null);
   // "Chat more with the coach" from a Coach Review opens #/coach?chat=<id>;
   // "Ask coach about this chart" opens #/coach?ask=1 with the image waiting in the message box
   const [draft, setDraft] = useState(null);
@@ -292,6 +300,7 @@ export default function Coach({ sub }) {
         <button className="icon-btn cb-chats" onClick={() => setMobileSide(true)} title="Chats"><PanelLeft size={17} /></button>
         <b style={{ fontWeight: 500 }}>Trading Coach</b>
         <span className="muted cb-powered" style={{ fontSize: 12.5 }}>Powered by your trading data{coach.provider && coach.provider !== 'local' ? ` + ${PROVIDERS[coach.provider]?.short} · ${providerConfig(coach, coach.provider).model}` : ''}.</span>
+        <button className="btn xs" onClick={() => setSending(coach.provider && coach.provider !== 'local' ? outgoing(chatId) : {})}>What is sent?</button>
         <div className="grow" />
         <MessageCircle size={17} className="accent" />
         <span className="cb-req-label" style={{ fontSize: 15 }}>Requests</span>
@@ -325,6 +334,7 @@ export default function Coach({ sub }) {
               <CoachLogo />
               <h1 className="coach-hi" style={{ fontSize: 31, fontWeight: 500, letterSpacing: '-0.03em', margin: '48px 0 42px' }}>Hey {first}, I'm your Trading Coach</h1>
               <Composer onSend={go} busy={busy} ctx={ctx} setCtx={setCtx} draft={draft} count={scopeTrades.length} />
+              <Evidence trades={scopeTrades} scope={ctx.range === 'All time' ? '' : ctx.range.toLowerCase()} />
               <div className="row between coach-tpl-head" style={{ width: '100%', margin: '64px 0 18px' }}>
                 <div className="row gap16"><b style={{ fontWeight: 500, fontSize: 15.5 }}>My Templates</b><button onClick={() => setAddTpl('')}><Plus size={18} /></button></div>
                 <div className="row gap12">
@@ -356,6 +366,16 @@ export default function Coach({ sub }) {
         </div>
       </div>
 
+      <Modal open={!!sending} onClose={() => setSending(null)} width={760}>
+        <ModalHead title="What the coach sends" onClose={() => setSending(null)} />
+        <div className="modal-body col gap12" style={{ fontSize: 13.5, lineHeight: 1.55 }}>
+          {sending?.system ? <>
+            <div>Your next question goes to {PROVIDERS[coach.provider]?.label || 'your AI provider'} with the text below: about {Math.round((sending.system.length + sending.history.reduce((n, m) => n + m.content.length, 0)) / 1000)} thousand characters covering {scopeTrades.length} trades{sending.history.length ? ` and the last ${sending.history.length} messages of this chat` : ''}.</div>
+            <div className="muted">It includes account names, results, times and your latest 40 trades. To send less, narrow the accounts, dates or tags under Context. To send nothing, choose the local coach in Customization Settings. “What your trades show” is always worked out here.</div>
+            <pre style={{ maxHeight: 380, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 12, padding: 12, background: 'var(--card-2)', border: '1px solid var(--border)' }}>{sending.system}{sending.history.map((m) => `\n\n[${m.role}]\n${m.content}`).join('')}</pre>
+          </> : <div>Nothing. The local coach answers from your journal on this computer, and no text leaves it.</div>}
+        </div>
+      </Modal>
       <Modal open={addTpl !== null} onClose={() => setAddTpl(null)} width={480}>
         <ModalHead title="New template" onClose={() => setAddTpl(null)} />
         <div className="modal-body"><input className="input" autoFocus value={addTpl || ''} onChange={(e) => setAddTpl(e.target.value)} placeholder="e.g. How do I trade after a losing streak?" /></div>

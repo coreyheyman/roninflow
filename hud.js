@@ -52,7 +52,7 @@ export function createHudHandler({ gexApi, newsApi, macroApi, riskApi, log = () 
     const pos = near.filter((s) => s.net > 0).sort((a, b) => b.net - a.net).slice(0, 3).map((s) => ({ price: x(s.strike), gex: s.net }));
     const neg = near.filter((s) => s.net < 0).sort((a, b) => a.net - b.net).slice(0, 3).map((s) => ({ price: x(s.strike), gex: s.net }));
     return {
-      index: r.symbol, zone: r.zone, total: r.total, at: r.at, delayed: !!r.delayed, cashOpen: !!r.cashOpen,
+      index: r.symbol, zone: r.zone, total: r.total, at: r.at, delayed: !!r.delayed, exps: r.exps || [], fut: cash || !r.fut ? null : { fut: r.fut.fut, ratio: r.fut.ratio, atClose: !!r.fut.atClose }, cashOpen: !!r.cashOpen,
       spot: x(spot), flip: x(r.flip), callWall: x(r.callWall), putWall: x(r.putWall), pos, neg,
       indexFlip: r.flip ? Math.round(r.flip) : null, indexCallWall: r.callWall, indexPutWall: r.putWall,
     };

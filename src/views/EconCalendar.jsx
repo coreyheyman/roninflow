@@ -3,6 +3,8 @@ import MacroSwitch from '../components/MacroSwitch';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, RefreshCw, Search, CalendarDays, TriangleExclamationPoint as TriangleAlert } from 'lucide-react';
 import { useStore } from '../store/store';
+import { Money } from '../components/ui';
+import { tradesAround, PLACE } from '../lib/eventLinks';
 import { Seg, Modal, ModalHead, Switch } from '../components/ui';
 import { keyOf, MONTHS, MONTHS_LONG, WEEKDAYS, homeTimeZone, wallClock, fmtTime12 } from '../lib/stats';
 import { useMacro, refreshMacro, IMPACTS, impactOf, CURRENCIES, FLAGS, surprise, countdown } from '../lib/macro';
@@ -40,6 +42,8 @@ const Ccy = ({ c }) => <span className="ec-ccy"><span className="ec-flag">{FLAGS
 function Val({ e, k }) {
   const v = e[k];
   if (!v) return <span className="muted2">—</span>;
+  const later = k === 'previous' ? e.rev?.previousNow : k === 'actual' ? e.rev?.actualNow : null;
+  if (later) return <span className="ec-rev" title={k === 'previous' ? `Shown as ${v} going into the release, then revised to ${later}` : `First reported as ${v}, now ${later}`}>{k === 'actual' ? <b>{v}</b> : v}<small> → {later}</small></span>;
   if (k !== 'actual') return <span>{v}</span>;
   const s = surprise(e);
   return <span className={`ec-act ${s || ''}`} title={s === 'beat' ? 'Better than expected for the currency' : s === 'miss' ? 'Worse than expected for the currency' : undefined}>{v}</span>;
@@ -166,8 +170,11 @@ function EventModal({ e, onClose }) {
     fetch(`/api/macro/calendar/history?ccy=${encodeURIComponent(e.ccy)}&title=${encodeURIComponent(e.title)}`).then((r) => r.json()).then((j) => on && setHist(j.events || [])).catch(() => on && setHist([]));
     return () => { on = false; };
   }, [e]);
+  const { state } = useStore();
+  const mine = useMemo(() => (e ? tradesAround(e, state.trades) : []), [e, state.trades]);
   if (!e) return null;
-  const s = surprise(e);
+  const s = surprise(e), rev = e.rev, late = rev?.seenBefore && rev.actualAt - e.ms > 5 * 60e3 ? rev.actualAt : null;
+  const at = (t) => { const w = wallClock(new Date(t)); return `${MONTHS[+w.slice(5, 7) - 1]} ${+w.slice(8, 10)}, ${fmtTime12(w)}`; };
   const earlier = (hist || []).filter((h) => h.t !== e.t).reverse();
   return (
     <Modal open onClose={onClose} width={560}>
@@ -178,6 +185,24 @@ function EventModal({ e, onClose }) {
           {['actual', 'forecast', 'previous'].map((k) => <div key={k}><span className="muted">{k[0].toUpperCase() + k.slice(1)}</span><b><Val e={e} k={k} /></b></div>)}
         </div>}
         {s && <div className={`ec-verdict ${s}`}>{s === 'beat' ? 'Came in better than expected for the currency.' : s === 'miss' ? 'Came in worse than expected for the currency.' : 'Came in as expected.'}</div>}
+        {rev && (rev.log?.length || rev.movedFrom || rev.previousNow || rev.actualNow || late || (!rev.seenBefore && e.ms < Date.now())) && (
+          <div className="ec-log">
+            <div className="label" style={{ marginBottom: 6 }}>What changed</div>
+            {rev.movedFrom && <div>Moved here from {at(rev.movedFrom)}.</div>}
+            {(rev.log || []).map((x, i) => <div key={i}><span className="muted">{at(x.at)}</span> {x.k === 'forecast' ? 'Forecast' : 'Previous'} changed from {x.from} to {x.to}</div>)}
+            {late && <div><span className="muted">{at(late)}</span> The figure reached this journal, {Math.round((late - e.ms) / 60e3)} minutes after the release.</div>}
+            {rev.previousNow && <div>The previous figure was {e.previous} before this release and is {rev.previousNow} now.</div>}
+            {rev.actualNow && <div>First reported as {e.actual}, corrected to {rev.actualNow} since.</div>}
+            {!rev.seenBefore && e.ms < Date.now() && <div className="muted">This journal wasn’t running before the release, so the forecast and previous figure may already include changes.</div>}
+          </div>
+        )}
+        {mine.length > 0 && (
+          <div>
+            <div className="label" style={{ marginBottom: 6 }}>Your trades around it</div>
+            {mine.slice(0, 12).map(({ t, place }) => <a key={t.id} className="rec-line" href={`#/diary/${wallClock(t.exit || t.entry).slice(0, 10)}`}><b>{t.symbol}</b><span className="muted grow">{t.direction} {t.qty} · {PLACE[place]}</span>{t.exit ? <Money v={t.pnl} colored /> : <span className="muted">open</span>}</a>)}
+            {mine.length > 12 && <div className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>and {mine.length - 12} more</div>}
+          </div>
+        )}
         {e.src === 'schedule' && <div className="muted" style={{ fontSize: 13 }}>Taken from the official release calendar. The forecast and the full list of that day’s releases appear when ForexFactory publishes that week, usually the weekend before.</div>}
         {e.src !== 'schedule' && e.src !== 'holiday' && (
           <div>
@@ -186,7 +211,7 @@ function EventModal({ e, onClose }) {
               <div className="ec-hist">
                 <div className="ec-hrow muted"><span>Date</span><span className="r">Actual</span><span className="r">Forecast</span><span className="r">Previous</span></div>
                 {earlier.map((h) => { const l = localize(h); return (
-                  <div key={h.id} className="ec-hrow"><span>{MONTHS[parseKey(l.day).getMonth()]} {parseKey(l.day).getDate()}, {l.day.slice(0, 4)}</span><span className="r"><Val e={h} k="actual" /></span><span className="r">{h.forecast || '—'}</span><span className="r">{h.previous || '—'}</span></div>
+                  <div key={h.id} className="ec-hrow"><span>{MONTHS[parseKey(l.day).getMonth()]} {parseKey(l.day).getDate()}, {l.day.slice(0, 4)}</span><span className="r"><Val e={h} k="actual" /></span><span className="r">{h.forecast || '—'}</span><span className="r"><Val e={h} k="previous" /></span></div>
                 ); })}
               </div>
             ) : <div className="muted" style={{ fontSize: 13 }}>None saved yet. RoninFlow keeps every week it fetches, so earlier releases show up here over time.</div>}

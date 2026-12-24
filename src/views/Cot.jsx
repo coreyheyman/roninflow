@@ -5,7 +5,8 @@ import { RefreshCw, Search, Plus, X, Info, TriangleExclamationPoint as TriangleA
 import { useStore } from '../store/store';
 import { Seg, Modal, ModalHead, Popover, useSize } from '../components/ui';
 import { MONTHS } from '../lib/stats';
-import { useMacro, refreshMacro, cotStats, cotRead, fmtContracts, LOOKBACKS, COT_GROUPS } from '../lib/macro';
+import { useMacro, refreshMacro, cotStats, cotRead, cotWindow, weekBefore, rollWeeks, fmtContracts, LOOKBACKS, COT_GROUPS } from '../lib/macro';
+import { contracts, PRODUCTS } from '../../rolls.js';
 import { IS_DEMO } from '../lib/demoMode';
 
 const fmtDay = (k, year = true) => { if (!k) return '—'; const [y, m, d] = k.split('-').map(Number); return `${MONTHS[m - 1]} ${d}${year ? `, ${y}` : ''}`; };
@@ -43,8 +44,16 @@ const SERIES = [
   { key: 'small', label: 'Small traders', idx: 6, cls: 's3' },
 ];
 
+/** the expiries that fall on a market's reports (none for markets without a known contract calendar) */
+function expiriesOf(m) {
+  if (!PRODUCTS[m.key] || !m.rows.length) return {};
+  const from = new Date(`${m.rows[0][0]}T12:00:00Z`), months = (Date.now() - from) / (30 * 86400000);
+  return rollWeeks(m.rows, contracts(m.key, from, Math.ceil(months) + 8));
+}
+const rollText = (r, oi) => (!r ? null : r.kind === 'expired' ? `${r.symbol} expired in this stretch, so ${oi < 0 ? 'part of the drop in open interest is contracts ending, not traders leaving' : 'open interest from the old month has gone'}.` : `Traders were moving out of ${r.symbol}, so ${oi > 0 ? 'part of the rise in open interest is the same position held in two months' : 'positions are split across two months'}.`);
+
 /** net positions of the three groups over time, with a hover readout */
-function PositionChart({ rows }) {
+function PositionChart({ rows, rolls = {}, published = {} }) {
   const [ref, { w }] = useSize();
   const [hover, setHover] = useState(null);
   const h = 260, padL = 54, padB = 24, padT = 10;
@@ -53,7 +62,9 @@ function PositionChart({ rows }) {
   const lo = Math.min(0, ...all), hi = Math.max(0, ...all);
   const span = hi - lo || 1;
   const W = Math.max(0, w - padL - 8);
-  const x = (i) => padL + (i / (data.length - 1 || 1)) * W;
+  const t0 = Date.parse(data[0].date), tn = Date.parse(data[data.length - 1].date) - t0 || 1;
+  const xs = data.map((d) => padL + ((Date.parse(d.date) - t0) / tn) * W); // by date: reports are no longer evenly spaced
+  const x = (i) => xs[i];
   const y = (v) => padT + (1 - (v - lo) / span) * (h - padT - padB);
   const ticks = [lo, lo + span / 2, hi];
   const months = data.map((d, i) => ({ i, d: d.date })).filter((p, i, arr) => i === 0 || p.d.slice(0, 7) !== arr[i - 1].d.slice(0, 7));
@@ -62,9 +73,10 @@ function PositionChart({ rows }) {
   return (
     <div ref={ref} className="cot-chart" onMouseLeave={() => setHover(null)}>
       {w > 0 && (
-        <svg width={w} height={h} onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); const i = Math.round(((e.clientX - r.left - padL) / W) * (data.length - 1)); setHover(Math.max(0, Math.min(data.length - 1, i))); }}>
+        <svg width={w} height={h} onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); const at = e.clientX - r.left; let i = 0; for (let k = 1; k < xs.length; k++) if (Math.abs(xs[k] - at) < Math.abs(xs[i] - at)) i = k; setHover(i); }}>
           {ticks.map((t) => <g key={t}><line x1={padL} x2={w - 8} y1={y(t)} y2={y(t)} className="grid" /><text x={padL - 8} y={y(t) + 4} textAnchor="end">{fmtContracts(t)}</text></g>)}
           <line x1={padL} x2={w - 8} y1={y(0)} y2={y(0)} className="zero" />
+          {data.map((d, i) => rolls[d.date]?.kind === 'expired' && <line key={d.date} x1={x(i)} x2={x(i)} y1={h - padB - 7} y2={h - padB} className="cot-exp" />)}
           {months.filter((_, k) => k % every === 0).map((m) => <text key={m.d} x={x(m.i)} y={h - 6} textAnchor="middle">{MONTHS[+m.d.slice(5, 7) - 1]}{m.d.slice(5, 7) === '01' || m.i === 0 ? ` ’${m.d.slice(2, 4)}` : ''}</text>)}
           {SERIES.map((s) => <polyline key={s.key} className={`line ${s.cls}`} points={data.map((d, i) => `${x(i).toFixed(1)},${y(d[s.key]).toFixed(1)}`).join(' ')} />)}
           {hv && <line x1={x(hover)} x2={x(hover)} y1={padT} y2={h - padB} className="cursor" />}
@@ -72,16 +84,18 @@ function PositionChart({ rows }) {
         </svg>
       )}
       <div className="cot-legend">
-        {hv ? <b className="no-i18n">{fmtDay(hv.date)}</b> : <span className="muted">Net positions (long − short), in contracts</span>}
+        {hv ? <b className="no-i18n">{fmtDay(hv.date)}{published[hv.date] ? <span className="muted" style={{ fontWeight: 400 }}> (out {fmtDay(published[hv.date], false)})</span> : null}</b> : <span className="muted">Net positions (long − short), in contracts</span>}
         {SERIES.map((s) => <span key={s.key}><i className={s.cls} />{s.label}{hv && <b> {fmtContracts(hv[s.key], true)}</b>}</span>)}
       </div>
     </div>
   );
 }
 
-function MarketModal({ m, weeks, onClose }) {
+function MarketModal({ m, weeks, published, onClose }) {
+  const rolls = useMemo(() => (m ? expiriesOf(m) : {}), [m]);
   if (!m) return null;
   const st = cotStats(m.rows, weeks);
+  const now = rollText(rolls[st.date], st.oiChg);
   const recent = m.rows.slice(-8).reverse();
   return (
     <Modal open onClose={onClose} width={920}>
@@ -95,17 +109,18 @@ function MarketModal({ m, weeks, onClose }) {
           <div><span className="muted">Small traders net</span><b>{fmtContracts(st.small, true)}</b><Chg v={st.smallChg} /></div>
           <div><span className="muted">Open interest</span><b>{fmtContracts(st.oi)}</b><Chg v={st.oiChg} /></div>
         </div>
-        <div className="cot-read">Large speculators last week: {cotRead(st).toLowerCase()}{st.extreme ? ` · net position at its ${st.extreme === 'high' ? 'highest' : 'lowest'} in ${LOOKBACKS.find((l) => l.value === weeks)?.label}` : ''}.</div>
-        <PositionChart rows={m.rows.slice(-weeks)} />
+        <div className="cot-read">Large speculators last week: {cotRead(st).toLowerCase()}{st.extreme ? ` · net position at its ${st.extreme === 'high' ? 'highest' : 'lowest'} in ${LOOKBACKS.find((l) => l.value === weeks)?.label}` : ''}.{now && <span className="warn"> {now}</span>}</div>
+        <PositionChart rows={cotWindow(m.rows, weeks)} rolls={rolls} published={published} />
+        <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>{m.name}. The CFTC counts every expiry month together, so these aren’t positions in one contract. Small ticks along the bottom mark expiries.</p>
         <div className="tbl-wrap">
           <table className="tbl cot-weeks">
-            <thead><tr><th>Week of</th><th className="r">Specs long</th><th className="r">Specs short</th><th className="r">Specs net</th><th className="r">Change</th><th className="r">Commercials net</th><th className="r">Open interest</th></tr></thead>
+            <thead><tr><th>Positions on</th><th>Published</th><th className="r">Specs long</th><th className="r">Specs short</th><th className="r">Specs net</th><th className="r" title="Against the report about a week earlier">1W change</th><th className="r">Commercials net</th><th className="r">Open interest</th></tr></thead>
             <tbody>
               {recent.map((r, i) => {
-                const p = m.rows[m.rows.length - 2 - i];
+                const p = weekBefore(m.rows, m.rows.length - 1 - i), rl = rolls[r[0]];
                 return (
                   <tr key={r[0]}>
-                    <td>{fmtDay(r[0])}</td><td className="r">{fmtContracts(r[2])}</td><td className="r">{fmtContracts(r[3])}</td>
+                    <td>{fmtDay(r[0])}{rl && <span className="cot-roll" title={rollText(rl, p ? r[1] - p[1] : 0)}>{rl.kind === 'expired' ? 'expiry' : 'rolling'}</span>}</td><td className="muted">{fmtDay(published[r[0]], false)}</td><td className="r">{fmtContracts(r[2])}</td><td className="r">{fmtContracts(r[3])}</td>
                     <td className="r">{fmtContracts(r[2] - r[3], true)}</td><td className="r">{p ? <Chg v={(r[2] - r[3]) - (p[2] - p[3])} /> : '—'}</td>
                     <td className="r">{fmtContracts(r[4] - r[5], true)}</td><td className="r">{fmtContracts(r[1])}</td>
                   </tr>
@@ -199,7 +214,7 @@ export default function Cot() {
           <MacroSwitch current="cot" />
           <div className="muted" style={{ fontSize: 13.5 }}>
             Who’s long, who’s short, and who’s crowded in futures.
-            {data?.reportDate && <> Positions as of <b className="no-i18n">{fmtDay(data.reportDate)}</b>{data.nextRelease && <> · next report <span className="no-i18n">{weekday(data.nextRelease)}</span></>}.</>}
+            {data?.reportDate && <> Positions as of <b className="no-i18n">{fmtDay(data.reportDate)}</b>{data.published?.[data.reportDate] && <>, published <span className="no-i18n">{fmtDay(data.published[data.reportDate], false)}</span></>}{data.nextRelease && <> · next report <span className="no-i18n">{weekday(data.nextRelease)}</span></>}.</>}
           </div>
         </div>
         <button className="btn sm" onClick={() => setHelp((x) => !x)}><Info size={14} /> How to read it</button>
@@ -209,7 +224,7 @@ export default function Cot() {
         <div className="card card-pad cot-help">
           <p><b>Large speculators</b> (the CFTC’s “non-commercials”) are funds and CTAs trading for profit, mostly following trends. <b>Commercials</b> are producers and users hedging their business, so they usually sit on the other side. <b>Small traders</b> are positions too small to report individually.</p>
           <p><b>COT index</b> shows where the speculators’ net position sits within its range over the period you pick: 100 = the most long it has been, 0 = the most short. At 90 or above the market is <b className="pos">crowded long</b>, at 10 or below <b className="neg">crowded short</b>. Crowded positioning can unwind sharply, but it can also stay stretched for weeks, so treat it as context rather than a signal.</p>
-          <p className="muted">The CFTC publishes positions as of Tuesday every Friday at 3:30 PM ET (later after US holidays). Legacy report, futures only.</p>
+          <p className="muted">Since December 16, 2026 the CFTC publishes twice a week at 3:30 PM ET: Monday’s positions on Wednesday, and Wednesday’s on Friday (later after US holidays). Before that it was Tuesday’s positions on Friday. Changes here always compare with about a week earlier. Legacy report, futures only.</p>
         </div>
       )}
 
@@ -244,7 +259,7 @@ export default function Cot() {
               <tr>
                 <th>Market</th>
                 {th('spec', 'Specs net', 'Large speculators: long minus short contracts')}
-                {th('specChg', '1W change', 'Change in the net position since the week before')}
+                {th('specChg', '1W change', 'Change in the net position since about a week before')}
                 {th('pctLong', '% long', 'Share of speculators’ positions that are long')}
                 {th('index', `COT index`, `0 = most short, 100 = most long over ${lb}`)}
                 {th('comm', 'Commercials', 'Commercials (hedgers): net position, long minus short contracts')}
@@ -279,7 +294,7 @@ export default function Cot() {
         </div>
       )}
       <div className="muted ec-source">Source: {data?.source || 'CFTC Commitments of Traders'} (public domain). Not financial advice.</div>
-      <MarketModal m={opened} weeks={weeks} onClose={() => setOpen(null)} />
+      <MarketModal m={opened} weeks={weeks} published={data?.published || {}} onClose={() => setOpen(null)} />
     </div>
   );
 }

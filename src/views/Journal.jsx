@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { hiddenColumns } from '../lib/journalColumns';
-import { List, LayoutGrid, Calendar, Plus, Upload, EllipsisVertical, ArrowUp, ArrowDown, EyeOff, Check, Trash, Inbox as InboxIcon, Clock, ChevronLeft, ChevronRight } from 'lucide-react';
+import { List, LayoutGrid, Calendar, Plus, Upload, History, EllipsisVertical, ArrowUp, ArrowDown, EyeOff, Check, Trash, Inbox as InboxIcon, Clock, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useStore, useAccountTrades } from '../store/store';
 import { AccountPicker, DateRange, Seg, Popover, Money, Confirm, useToast } from '../components/ui';
 import { FilterButton, applyFilters, EMPTY_FILTERS } from '../components/Filters';
@@ -8,6 +8,10 @@ import { TradeFormModal, TradeDrawer } from '../components/TradeForms';
 import { PnlCalendar } from '../components/Calendar';
 import { useOpenDay } from '../lib/dayPopup';
 import ImportModal from '../components/ImportModal';
+import { tradeHealth, HEALTH } from '../lib/tradeHealth';
+import { importsOf } from '../lib/undoImport';
+import ImportHistory from '../components/ImportHistory';
+import FillGaps from '../components/FillGaps';
 import { inRange, sortByEntry, fmtDate, fmtTime12, fmtDateTime, groupByDay, holdSeconds, fmtHold, summarize, pfText } from '../lib/stats';
 
 const COLS = [
@@ -46,17 +50,22 @@ export default function Journal({ sub }) {
   const [importing, setImporting] = useState(false);
   const [open, setOpen] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
+  const [issue, setIssue] = useState('');
+  const [past, setPast] = useState(false);
+  const health = useMemo(() => tradeHealth(all), [all]);
+  const issues = useMemo(() => Object.keys(HEALTH).map((k) => [k, all.filter((t) => health.get(t.id)?.includes(k)).length]).filter(([, n]) => n), [all, health]);
 
   const trades = useMemo(() => {
     let list = applyFilters(all.filter((t) => inRange(t, range)), filters);
-    if (isInbox) list = list.filter((t) => !t.reviewed);
+    if (issue) list = list.filter((t) => health.get(t.id)?.includes(issue));
+    else if (isInbox) list = list.filter((t) => !t.reviewed);
     const col = COLS.find((c) => c.id === sort.col) || COLS[2];
     return [...list].sort((a, b) => {
       const x = col.get(a), y = col.get(b);
       const r = typeof x === 'number' ? x - y : String(x).localeCompare(String(y));
       return sort.dir === 'asc' ? r : -r;
     });
-  }, [all, range, filters, sort, isInbox]);
+  }, [all, range, filters, sort, isInbox, issue, health]);
   const pages = Math.max(1, Math.ceil(trades.length / perPage));
   const pg = Math.min(page, pages - 1);
   const shown = trades.slice(pg * perPage, pg * perPage + perPage);
@@ -94,11 +103,26 @@ export default function Journal({ sub }) {
         <div className="sep-v" style={{ margin: '4px 6px' }} />
         <Seg value={view} onChange={setView} options={[{ value: 'list', label: 'List', icon: List }, { value: 'grid', label: 'Grid', icon: LayoutGrid }, { value: 'calendar', label: 'Calendar', icon: Calendar }]} />
         <div className="sep-v" style={{ margin: '4px 6px' }} />
+        {importsOf(state).length > 0 && <button className="btn" data-edit onClick={() => setPast(true)}><History size={15} /> Past imports</button>}
         <button className="btn" data-edit onClick={() => setImporting(true)}><Upload size={15} /> Import</button>
         <button className="btn white" data-edit onClick={() => setAdding(true)}>Add trade <Plus size={17} /></button>
       </div>
 
-      {isInbox && (
+      <ImportHistory open={past} onClose={() => setPast(false)} onUndone={() => setSel([])} />
+      <FillGaps />
+
+      {(issues.length > 0 || issue) && (
+        <div className="panel" style={{ marginBottom: 16, padding: '12px 20px' }}>
+          <div className="row gap8 wrap">
+            <span className="muted" style={{ fontSize: 13 }}>Check these records first:</span>
+            {issues.map(([k, n]) => <button key={k} className={`chip ${issue === k ? 'on' : ''}`} aria-pressed={issue === k} onClick={() => { setIssue(issue === k ? '' : k); setPage(0); setSel([]); }}>{HEALTH[k].label} · {n}</button>)}
+            {issue && <button className="btn xs" onClick={() => { setIssue(''); setPage(0); }}>Show all again</button>}
+          </div>
+          {issue && <div className="muted" style={{ fontSize: 13, marginTop: 8 }}>{HEALTH[issue].fix}</div>}
+        </div>
+      )}
+
+      {isInbox && !issue && (
         <div className="panel row gap16" style={{ marginBottom: 16, padding: '14px 20px' }}>
           <InboxIcon size={18} className="muted" />
           <div className="grow">

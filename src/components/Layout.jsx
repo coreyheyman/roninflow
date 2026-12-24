@@ -222,7 +222,7 @@ export default function Layout({ route, crumbs, children }) {
         <div style={{ marginTop: 14 }}><RiskMini collapsed={s.sidebarCollapsed} /></div>
         </div>
         <div className="side-foot">
-          <div className="theme-row">
+          {!IS_RFX && <div className="theme-row">
             <span className="row gap12"><SunMoon size={20} strokeWidth={1.7} onClick={s.sidebarCollapsed ? studio.openPicker : undefined} style={s.sidebarCollapsed ? { cursor: 'pointer' } : undefined} /><span className="lbl">Theme</span></span>
             {!s.sidebarCollapsed && (
               <span className="row gap8">
@@ -230,7 +230,7 @@ export default function Layout({ route, crumbs, children }) {
                 <Switch on={s.theme === 'dark'} onChange={flipTheme} />
               </span>
             )}
-          </div>
+          </div>}
           <Popover
             align="left"
             up
@@ -252,7 +252,7 @@ export default function Layout({ route, crumbs, children }) {
                 </div>
                 <div className="pop-sep" />
                 <button className="pop-item" onClick={() => { close(); setSettingsTab('general'); }}><Settings size={15} /> Settings</button>
-                <button className="pop-item" onClick={() => { close(); studio.openPicker(); }}><Palette size={15} /> Appearance</button>
+                {!IS_RFX && <button className="pop-item" onClick={() => { close(); studio.openPicker(); }}><Palette size={15} /> Appearance</button>}
                 <div className="pop-item" role="switch" aria-checked={!!s.maskAccounts} onClick={() => setSetting('maskAccounts', !s.maskAccounts)} style={{ cursor: 'pointer' }}>
                   <EyeOff size={15} /> <span className="grow">Mask account numbers</span>
                   <span onClick={(e) => e.stopPropagation()}><Switch on={!!s.maskAccounts} onChange={(v) => setSetting('maskAccounts', v)} /></span>
@@ -324,11 +324,11 @@ export default function Layout({ route, crumbs, children }) {
                   </div>
                   <div className="pop-sep" />
                   <button className="pop-item" onClick={() => { close(); setSettingsTab('general'); }}><Settings size={15} /> Settings</button>
-                  <button className="pop-item" onClick={() => { close(); studio.openPicker(); }}><Palette size={15} /> Appearance</button>
-                  <div className="pop-item" role="switch" aria-checked={s.theme === 'dark'} onClick={() => flipTheme(s.theme !== 'dark')} style={{ cursor: 'pointer' }}>
+                  {!IS_RFX && <button className="pop-item" onClick={() => { close(); studio.openPicker(); }}><Palette size={15} /> Appearance</button>}
+                  {!IS_RFX && <div className="pop-item" role="switch" aria-checked={s.theme === 'dark'} onClick={() => flipTheme(s.theme !== 'dark')} style={{ cursor: 'pointer' }}>
                     <SunMoon size={15} /> <span className="grow">Dark theme</span>
                     <span onClick={(e) => e.stopPropagation()}><Switch on={s.theme === 'dark'} onChange={flipTheme} /></span>
-                  </div>
+                  </div>}
                   <div className="pop-item" role="switch" aria-checked={!!s.maskAccounts} onClick={() => setSetting('maskAccounts', !s.maskAccounts)} style={{ cursor: 'pointer' }}>
                     <EyeOff size={15} /> <span className="grow">Mask account numbers</span>
                     <span onClick={(e) => e.stopPropagation()}><Switch on={!!s.maskAccounts} onChange={(v) => setSetting('maskAccounts', v)} /></span>

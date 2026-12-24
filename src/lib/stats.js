@@ -1,3 +1,4 @@
+import { pointValueOf } from './backtest.js';
 // Pure calculation + formatting helpers shared by every view.
 
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -50,19 +51,16 @@ export const fmtTime24 = (iso) => {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 export const holdSeconds = (t) => Math.max(0, (toDate(t.exit) - toDate(t.entry)) / 1000);
-/** Trades open longer than this are left out of hold-time averages (usually broken fill pairing, e.g. an exit missed for days). */
-export const HOLD_CAP_SECONDS = 6 * 3600;
 const median = (arr) => {
   if (!arr.length) return 0;
   const s = [...arr].sort((a, b) => a - b);
   const m = Math.floor(s.length / 2);
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
-/** Average + median hold time, ignoring outliers above HOLD_CAP_SECONDS. */
+// A long hold can be legitimate. Only omit invalid or reversed timestamps.
 export function holdStats(list) {
-  const all = list.map(holdSeconds);
-  const kept = all.filter((h) => h <= HOLD_CAP_SECONDS);
-  return { avg: kept.length ? kept.reduce((a, b) => a + b, 0) / kept.length : 0, median: median(all), excluded: all.length - kept.length, longest: all.length ? Math.max(...all) : 0 };
+  const kept = list.map(t => t.exit && t.entry ? (toDate(t.exit) - toDate(t.entry)) / 1000 : NaN).filter(h => Number.isFinite(h) && h >= 0);
+  return { avg: kept.length ? kept.reduce((a, b) => a + b, 0) / kept.length : 0, median: median(kept), excluded: list.length - kept.length, longest: kept.reduce((a,b)=>Math.max(a,b),0) };
 }
 export const fmtHold = (sec) => {
   sec = Math.round(sec || 0);
@@ -147,13 +145,20 @@ export const fmtPct = (v, dp = 1, sign = true) => `${sign && v > 0 ? '+' : ''}${
 export const result = (t) => (t.pnl > 0 ? 'win' : t.pnl < 0 ? 'loss' : 'be');
 
 export function computePnl({ symbol, direction, entryPrice, exitPrice, qty, fees }) {
-  const mult = POINT_VALUE[symbol] ?? 1;
+  const mult = pointValueOf(symbol);
   const diff = (Number(exitPrice) - Number(entryPrice)) * (direction === 'Long' ? 1 : -1);
   return Math.round((diff * mult * Number(qty) - Number(fees || 0)) * 100) / 100;
 }
 
 export const sortByEntry = (trades, dir = 'desc') =>
   [...trades].sort((a, b) => (dir === 'desc' ? b.entry.localeCompare(a.entry) : a.entry.localeCompare(b.entry)));
+
+// Journal timestamps are local ISO strings. Stable sort preserves source order at equal times.
+// Legacy manual records may only have an entry date.
+export const closedAt = (t) => t.exit || t.entry;
+/** The day a trade counts for everywhere in the journal: the day it closed, when its result became real. */
+export const closeDay = (t) => String(closedAt(t) || '').slice(0, 10);
+export const sortByClose = (trades) => [...trades].sort((a,b) => closedAt(a).localeCompare(closedAt(b)));
 
 export function summarize(trades) {
   const wins = trades.filter((t) => t.pnl > 0);
@@ -203,7 +208,7 @@ export function dayScore(s) {
 export function groupByDay(trades) {
   const map = new Map();
   for (const t of trades) {
-    const k = dayKey(t.entry);
+    const k = dayKey(closedAt(t));
     if (!map.has(k)) map.set(k, []);
     map.get(k).push(t);
   }
@@ -213,7 +218,7 @@ export function groupByDay(trades) {
       const sorted = sortByEntry(list, 'asc');
       const s = summarize(sorted);
       const start = sorted[0].entry;
-      const end = sorted.reduce((m, t) => (t.exit > m ? t.exit : m), sorted[0].exit);
+      const end = sorted.reduce((m, t) => closedAt(t) > m ? closedAt(t) : m, closedAt(sorted[0]));
       return {
         date,
         trades: sorted,
@@ -229,15 +234,15 @@ export function groupByDay(trades) {
 /** Cumulative P&L per closed trade, ascending. */
 export function equityCurve(trades) {
   let c = 0;
-  return sortByEntry(trades, 'asc').map((t) => {
+  return sortByClose(trades).map((t) => {
     c += t.pnl;
-    return { x: t.exit, y: Math.round(c * 100) / 100, t };
+    return { x: closedAt(t), y: Math.round(c * 100) / 100, t };
   });
 }
 
 export function inRange(t, range) {
   if (!range || (!range.from && !range.to)) return true;
-  const k = dayKey(t.entry);
+  const k = dayKey(closedAt(t));
   if (range.from && k < range.from) return false;
   if (range.to && k > range.to) return false;
   return true;
@@ -330,7 +335,7 @@ export function parseCsv(text, delim = ',') {
 /** Largest peak-to-trough drop of cumulative P&L (starting at 0) over the trades, as a positive number. */
 export function maxDrawdown(trades) {
   let c = 0, peak = 0, dd = 0;
-  for (const t of sortByEntry(trades, 'asc')) {
+  for (const t of sortByClose(trades)) {
     c += t.pnl;
     if (c > peak) peak = c;
     if (peak - c > dd) dd = peak - c;

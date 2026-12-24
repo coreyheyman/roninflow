@@ -1,5 +1,5 @@
 // Trading playbook: routines, market conditions, edge blockers and the risk-tier engine.
-import { groupByDay, summarize, equityCurve, todayKey, toDate, keyOf, money0, dayKey } from './stats.js';
+import { groupByDay, summarize, equityCurve, todayKey, toDate, keyOf, money0, dayKey, closeDay } from './stats.js';
 
 // Generic starting playbook for new journals — everything is editable (Diary → Playbook) and any part can be removed.
 export const DEFAULT_PLAYBOOK = {
@@ -131,6 +131,21 @@ export function ddSteps(risk) {
   return tierDD(risk).map((at, i) => ({ i, name: risk.tiers[i].name, at })).filter((x) => x.at != null).sort((a, b) => a.at - b.at || b.i - a.i);
 }
 
+// Shared by the journal and offline scenarios. Advance once per completed session.
+export function advanceTier(state, net, risk, normal) {
+  const limit = risk.tiers[state.level].dailyLL;
+  state.streak = net <= -limit * 0.95 ? state.streak + 1 : 0;
+  if (net < 0) {
+    if (state.reducing || state.streak >= risk.maxLossStreak) {
+      state.level = Math.max(0, state.level - 1);
+      state.reducing = true;
+    }
+  } else {
+    state.reducing = false;
+    if (net >= limit * risk.greenMultiple && state.level < normal) state.level++;
+  }
+}
+
 let tierSeq = 0;
 /** A new tier one step above `top` (or a starter tier). */
 export function newTier(top) {
@@ -186,11 +201,11 @@ export function blockerStats(trades, blockers, lookback = 90) {
   const rows = blockers.map((b) => ({ name: b, count: 0, days: 0, pnl: 0, dates: new Set() }));
   const byName = Object.fromEntries(rows.map((r) => [r.name, r]));
   for (const t of trades) {
-    if (t.entry.slice(0, 10) < from) continue;
+    if (closeDay(t) < from) continue;
     for (const b of tradeBlockers(t)) {
       const row = byName[b];
       if (!row) continue;
-      row.count++; row.pnl += t.pnl; row.dates.add(t.entry.slice(0, 10));
+      row.count++; row.pnl += t.pnl; row.dates.add(closeDay(t));
     }
   }
   for (const r of rows) { r.days = r.dates.size; delete r.dates; r.pnl = Math.round(r.pnl * 100) / 100; }
@@ -228,36 +243,26 @@ export function riskState(trades, account, risk, opts = {}) {
   const eod = risk.tierUpdate !== 'live';
   let ddTier = dd;
   if (eod) {
-    const prior = equityCurve(trades.filter((t) => t.entry && dayKey(t.entry) < today));
+    const prior = equityCurve(trades.filter((t) => (t.exit || t.entry) && dayKey(t.exit || t.entry) < today));
     let pk = 0;
     if (mode === 'hwm') for (const p of prior) if (p.y + gap > pk) pk = p.y + gap;
     ddTier = Math.max(0, pk - ((prior.length ? prior[prior.length - 1].y : 0) + gap));
   }
 
   const sessions = [...groupByDay(trades)].reverse(); // oldest → newest
-  let L = normal, mlStreak = 0, reducing = false;
+  const rules = {level: normal, streak: 0, reducing: false};
   const history = [];
   for (const d of sessions) {
-    if (d.date === today) continue; // today's result doesn't change today's tier
-    const tier = tiers[L];
-    const maxLoss = d.net <= -tier.dailyLL * 0.95;
-    mlStreak = maxLoss ? mlStreak + 1 : 0;
-    if (d.net < 0) {
-      if (!reducing && mlStreak >= risk.maxLossStreak) {
-        if (L > 0) { L--; history.push({ date: d.date, dir: -1, to: L, why: `${risk.maxLossStreak} consecutive max-loss days` }); }
-        reducing = true;
-      } else if (reducing) {
-        if (L > 0) { L--; history.push({ date: d.date, dir: -1, to: L, why: 'Another consecutive red day' }); }
-      }
-    } else {
-      reducing = false;
-      if (d.net >= tier.dailyLL * risk.greenMultiple && L < normal) {
-        L++;
-        history.push({ date: d.date, dir: 1, to: L, why: `Sizable green day (+${money0(d.net)})` });
-      }
-    }
+    if (d.date >= today) continue;
+    const before = rules.level, reducing = rules.reducing;
+    advanceTier(rules, d.net, risk, normal);
+    if (rules.level !== before) history.push({
+      date: d.date, dir: rules.level - before, to: rules.level,
+      why: rules.level > before ? `Sizable green day (+${money0(d.net)})` :
+        reducing ? 'Another consecutive red day' : `${risk.maxLossStreak} consecutive max-loss days`,
+    });
   }
-  const ruleLevel = L;
+  const ruleLevel = rules.level;
   // drawdown caps the tier: past a tier's threshold you can be no higher than that tier
   const steps = ddSteps(risk);
   let ddLevel = normal, hit = null;

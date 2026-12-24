@@ -5,7 +5,8 @@ import { createPortal } from 'react-dom';
 import { ChevronRight } from 'lucide-react';
 import { Popover, useSize, Modal, ModalHead } from './ui';
 import { roninScore, roninInsights, RONIN_PARTS } from '../lib/roninScore';
-import { pfText } from '../lib/stats';
+import { pfText, fmtMoney } from '../lib/stats';
+import { adherence } from '../lib/playbookRecord';
 
 const SHORT = { win: 'Win %', pf: 'Profit factor', wl: 'Win/loss', recovery: 'Recovery', dd: 'Drawdown', consistency: 'Consistency' };
 const fmtValue = (key, v, r) => {
@@ -19,7 +20,10 @@ const fmtValue = (key, v, r) => {
 export const scoreColor = (s) => (s >= 70 ? 'var(--pos)' : s >= 45 ? 'var(--warn)' : 'var(--neg)');
 
 export default function RoninScore({ trades, initial }) {
-  const r = useMemo(() => { const x = roninScore(trades, initial); x.netUp = trades.reduce((a, t) => a + t.pnl, 0) > 0; return x; }, [trades, initial]);
+  const r = useMemo(() => { const x = roninScore(trades, initial); x.netUp = trades.reduce((a, t) => a + t.pnl, 0) > 0;
+    const checked = trades.map((t) => adherence(t.ruleCheck)).filter((v) => v !== null);
+    x.process = { clean: trades.length ? (trades.filter((t) => !t.blockers?.length).length / trades.length) * 100 : null, reviewed: trades.filter((t) => t.reviewed).length, checked: checked.length, rules: checked.length ? checked.reduce((a, b) => a + b, 0) / checked.length : null };
+    return x; }, [trades, initial]);
   const [ref, { w, h }] = useSize();
   const [hover, setHover] = useState(null);
   const [detail, setDetail] = useState(false);
@@ -41,7 +45,7 @@ export default function RoninScore({ trades, initial }) {
             <div className="ronin-foot">
               <div className="ronin-total">
                 <span className="muted">Your Ronin Score</span>
-                <b style={{ color: scoreColor(r.score) }}>{r.trades ? r.score.toFixed(1) : '—'}</b>
+                <b style={{ color: scoreColor(r.score) }}>{r.trades ? r.score.toFixed(1) : '—'}</b>{r.sample === 'early' && r.trades > 0 && <span className="muted" style={{ fontSize: 11 }}> early, {r.trades} trade{r.trades === 1 ? '' : 's'}</span>}
               </div>
               <div className="ronin-bar">
                 <div className="ronin-track"><i style={{ left: `${Math.max(0, Math.min(100, r.score))}%` }} /></div>
@@ -76,6 +80,17 @@ function RoninDetail({ r, onClose }) {
             <p>{ins.summary}</p>
           </div>
         </div>
+        <div className="ronin-d-part">
+          <b>Under the score</b>
+          <div className="ronin-d-value">An average trade makes <b>{fmtMoney(r.expectancy, { sign: true })}</b> after fees. {r.feeShare !== null && <>Fees took <b>{Math.round(r.feeShare)}%</b> of what you made before them.</>}</div>
+          {r.needWin !== null && <p>With your win and loss sizes you need to win <b>{Math.round(r.needWin)}%</b> to break even, and you win <b>{Math.round(r.values.win)}%</b>. A low win rate is fine when that gap is positive, so read this before the Win % part.</p>}
+          {r.halves && <p>Against your own history: {fmtMoney(r.halves[0], { sign: true })} a trade in the older half of this view, {fmtMoney(r.halves[1], { sign: true })} in the newer half.</p>}
+        </div>
+        <div className="ronin-d-part">
+          <b>How you traded, apart from the result</b>
+          <div className="ronin-d-value">{r.process.rules === null ? 'No rule checks filled in yet' : <>Rules followed: <b>{Math.round(r.process.rules)}%</b> <span className="muted">on {r.process.checked} checked trade{r.process.checked === 1 ? '' : 's'}</span></>} · without an edge blocker: <b>{Math.round(r.process.clean ?? 0)}%</b></div>
+          <p>These are not part of the score. {r.process.reviewed < r.trades ? `${r.trades - r.process.reviewed} trades here aren’t reviewed, and an unreviewed trade counts as having no blocker.` : ''}</p>
+        </div>
         {ins.parts.map((p, i) => (
           <div key={p.key} className={`ronin-d-part ${i === 0 ? 'weakest' : ''}`}>
             <div className="row between gap8">
@@ -88,7 +103,7 @@ function RoninDetail({ r, onClose }) {
             {p.score < 70 && <p className="ronin-d-tip"><b>What to work on:</b> {p.tip}</p>}
           </div>
         ))}
-        <p className="muted" style={{ fontSize: 12 }}>The score follows the account, date range and filters you have on the dashboard. {r.trades < 20 ? 'With under 20 trades it can swing a lot.' : ''}</p>
+        <p className="muted" style={{ fontSize: 12 }}>The score follows the account, date range and filters you have on the dashboard. {r.sample === 'early' ? 'With under 20 trades it can swing a lot.' : r.sample === 'fair' ? 'With under 100 trades, treat it as a rough guide.' : ''}</p>
       </div>
     </Modal>
   );

@@ -3,9 +3,11 @@
 // Fed's Primary Dealer Statistics. Each series is cached on disk and refreshed in the background once it's stale, so a
 // page opens instantly with what was saved.
 //   GET /api/macro/fred?ids=DGS10,DGS2[&from=YYYY-MM-DD]   → { series: { DGS10: { obs: [[date, value]…], at, error } }, refreshing }
+//     &history=1 adds v: { since, seen, rev } — when each figure was first seen, and what it said before a change
 //   GET /api/macro/fred/pd?ids=PDPOSGST-TOT,…[&from=…]     → the same shape, values in $ billions
 import fs from 'node:fs';
 import path from 'node:path';
+import { noteChanges } from './src/lib/vintage.js';
 
 const UA = 'Mozilla/5.0 (RoninFlow trading journal; +https://github.com/coreyheyman/roninflow)';
 const HOUR = 3600e3, DAY = 24 * HOUR;
@@ -106,7 +108,7 @@ export function createFredHandler(dataDir, { log = () => {}, fetchImpl = (...a) 
       const old = read(src, id);
       try {
         const obs = await sources[src](id);
-        write(src, id, { obs, at: now(), tried: now(), error: null });
+        write(src, id, { obs, at: now(), tried: now(), error: null, v: noteChanges(old, obs, now()) });
       } catch (e) {
         if ((e.status === 403 || e.status === 429) && (old?.limitedTries || 0) < 4) {
           // too many requests in a row: pause the queue for a minute, then try this one again
@@ -116,7 +118,7 @@ export function createFredHandler(dataDir, { log = () => {}, fetchImpl = (...a) 
           return;
         }
         log(`[fred] ${src} ${id}: ${e.message}`);
-        write(src, id, { obs: old?.obs || [], at: old?.at || null, tried: now(), error: `Couldn’t load ${id} (${e.message})` });
+        write(src, id, { ...(old?.v ? { v: old.v } : {}), obs: old?.obs || [], at: old?.at || null, tried: now(), error: `Couldn’t load ${id} (${e.message})` });
       }
       inflight.delete(k);
     };
@@ -129,7 +131,7 @@ export function createFredHandler(dataDir, { log = () => {}, fetchImpl = (...a) 
     return now() - (c.at || 0) > staleAfter(c.obs);
   };
 
-  const serve = (src, ids, from) => {
+  const serve = (src, ids, from, history) => {
     if (queue.length && !running) pump(); // resume a queue paused for FRED's rate limit
     const series = {};
     for (const id of ids) {
@@ -138,7 +140,7 @@ export function createFredHandler(dataDir, { log = () => {}, fetchImpl = (...a) 
       const obs = c?.obs || [];
       let i = 0;
       if (from) { while (i < obs.length && obs[i][0] < from) i++; i = Math.max(0, i - 1); } // one point before the range so changes have a base
-      series[id] = { obs: i ? obs.slice(i) : obs, at: c?.at || null, error: c?.error || null, pending: !c };
+      series[id] = { obs: i ? obs.slice(i) : obs, at: c?.at || null, error: c?.error || null, pending: !c, ...(history && c?.v ? { v: c.v } : {}) };
     }
     const refreshing = ids.some((id) => inflight.has(`${src}:${id}`));
     return { series, refreshing };
@@ -151,9 +153,10 @@ export function createFredHandler(dataDir, { log = () => {}, fetchImpl = (...a) 
     if (req.method !== 'GET') return send(res, 405, { error: 'GET only' });
     const ids = [...new Set((u.searchParams.get('ids') || '').split(',').map((s) => s.trim()).filter((s) => ID_RE.test(s)))].slice(0, 40);
     const from = /^\d{4}-\d{2}-\d{2}$/.test(u.searchParams.get('from') || '') ? u.searchParams.get('from') : null;
+    const history = u.searchParams.get('history') === '1'; // with what each figure said before it was changed
     if (!ids.length) return send(res, 400, { error: 'ids?' });
-    if (route === '/' || route === '') return send(res, 200, { ...serve('fred', ids.map((s) => s.toUpperCase()), from), source: 'FRED, Federal Reserve Bank of St. Louis' });
-    if (route === '/pd') return send(res, 200, { ...serve('pd', ids.map((s) => s.toUpperCase()), from), source: 'Federal Reserve Bank of New York, Primary Dealer Statistics' });
+    if (route === '/' || route === '') return send(res, 200, { ...serve('fred', ids.map((s) => s.toUpperCase()), from, history), source: 'FRED, Federal Reserve Bank of St. Louis' });
+    if (route === '/pd') return send(res, 200, { ...serve('pd', ids.map((s) => s.toUpperCase()), from, history), source: 'Federal Reserve Bank of New York, Primary Dealer Statistics' });
     return send(res, 404, { error: 'not found' });
   };
   return handler;

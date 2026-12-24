@@ -19,9 +19,11 @@ function serverFiles(entry, seen = new Set()) {
 }
 
 const needed = [...serverFiles('server.js')];
+// Source distributions keep GitHub metadata under setup-github.
+const workflow = path.join(root, '.github/workflows/release.yml');
 const lists = {
   Dockerfile: fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8'),
-  'release.yml': fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8'),
+  'release.yml': fs.readFileSync(fs.existsSync(workflow) ? workflow : path.join(root, 'setup-github/workflows/release.yml'), 'utf8'),
 };
 
 for (const [name, text] of Object.entries(lists)) {

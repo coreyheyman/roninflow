@@ -4,7 +4,11 @@ import { useMemo, useState } from 'react';
 import { RefreshCw, TriangleExclamationPoint as TriangleAlert } from 'lucide-react';
 import MacroSwitch from '../components/MacroSwitch';
 import { SeriesHead, SeriesModal } from './MacroSeries';
-import { freqOf, valueAt, isoDay, rangeFrom, fmtValue } from '../lib/fredSeries';
+import { Seg } from '../components/ui';
+import { LineChart, PALETTE } from '../components/MacroCharts';
+import { useStore } from '../store/store';
+import { freqOf, valueAt, isoDay, rangeFrom, fmtValue, difference, monthly, seriesDef } from '../lib/fredSeries';
+import { metaOf } from '../lib/seriesMeta';
 import { useSeries } from '../lib/useSeries';
 import { MONTHS } from '../lib/stats';
 
@@ -43,6 +47,38 @@ function cell(series, ids) {
   }
   return null;
 }
+/** the newest figure any of these had, for a cell too old to show as current */
+const lastSeen = (series, ids) => ids.map((id) => series[id]?.obs?.[series[id].obs.length - 1]?.[0]).filter(Boolean).sort().pop() || null;
+const monthOf = (d) => `${MONTHS[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`;
+
+// the currency each economy trades in, and how FRED quotes it against the dollar
+const FX = { Canada: 'DEXCAUS', Germany: 'DEXUSEU', UK: 'DEXUSUK', Japan: 'DEXJPUS', Australia: 'DEXUSAL', 'New Zealand': 'DEXUSNZ', Switzerland: 'DEXSZUS' };
+/** Two economies' rates apart, beside the currency between them. */
+function RateGap({ series }) {
+  const { state, setSetting } = useStore();
+  const cfg = state.settings.g10Gap || {};
+  const a = COUNTRIES.find((c) => c.c === cfg.a) || COUNTRIES[0], b = COUNTRIES.find((c) => c.c === cfg.b && c.c !== a.c) || COUNTRIES.find((c) => c.c !== a.c && c.c === 'Germany') || COUNTRIES[1];
+  const kind = cfg.kind || 'y10';
+  const set = (p) => setSetting('g10Gap', (c) => ({ ...(c || {}), ...p }));
+  const best = (co) => co[kind].map((id) => series[id]).filter((x) => x?.obs?.length).sort((x, y) => y.obs[y.obs.length - 1][0].localeCompare(x.obs[x.obs.length - 1][0]))[0];
+  const A = best(a), B = best(b);
+  const gap = useMemo(() => (A && B ? difference(monthly(A.obs), monthly(B.obs)) : []), [A, B]);
+  const fxId = a.c === 'USA' ? FX[b.c] : b.c === 'USA' ? FX[a.c] : null;
+  const fx = useMemo(() => (fxId ? monthly(series[fxId]?.obs || []).filter((x) => gap.length && x[0] >= gap[0][0]) : []), [series, fxId, gap]);
+  const last = gap[gap.length - 1], year = last && gap.find((x) => x[0] >= `${+last[0].slice(0, 4) - 1}${last[0].slice(4)}`);
+  const pick = (k, cur, other) => <select className="select" style={{ width: 150 }} value={cur} onChange={(e) => set({ [k]: e.target.value })}>{COUNTRIES.filter((c) => c.c !== other).map((c) => <option key={c.c} value={c.c}>{c.flag} {c.c}</option>)}</select>;
+  return (
+    <div className="card card-pad" style={{ marginTop: 14 }}>
+      <div className="row gap8 wrap" style={{ marginBottom: 10 }}>
+        <b>Rate difference</b>{pick('a', a.c, b.c)}<span className="muted">minus</span>{pick('b', b.c, a.c)}
+        <Seg value={kind} onChange={(v) => set({ kind: v })} options={[{ value: 'y10', label: '10-year yield' }, { value: 'rate', label: 'Policy rate' }]} />
+        <span className="grow" />{last && <span><b>{last[1] > 0 ? '+' : ''}{last[1].toFixed(2)} pp</b> <span className="muted">in {monthOf(last[0])}{year && year[0] !== last[0] ? `, ${year[1] > 0 ? '+' : ''}${year[1].toFixed(2)} a year before` : ''}</span></span>}
+      </div>
+      {gap.length > 1 ? <LineChart dual={fx.length > 1} lines={[{ id: 'gap', label: `${a.c} minus ${b.c}`, def: { unit: 'pct', sign: true }, obs: gap, color: PALETTE[0] }, ...(fx.length > 1 ? [{ id: 'fx', label: seriesDef(fxId).label, def: seriesDef(fxId), obs: fx, color: PALETTE[1] }] : [])]} height={250} zeroLine={fx.length < 2} /> : <div className="ec-empty">No months where both have a figure.</div>}
+      <p className="muted g10-note">Monthly averages, only for months both have published. Yields are each country’s own, in its own currency: the gap isn’t what a dollar investor would earn, because the currency moves too.{fxId ? ` ${metaOf(fxId).units}.` : ''}{b.c === 'Germany' || a.c === 'Germany' ? ' Germany uses the ECB’s rate and the euro.' : ''}</p>
+    </div>
+  );
+}
 function delta(k, c, cpiV) {
   if (!c || c.d == null) return { text: '—', cls: 'muted' };
   const dp = k === 'un' || k === 'cpi' ? 1 : 2;
@@ -56,12 +92,12 @@ function delta(k, c, cpiV) {
 }
 
 export default function G10() {
-  const ids = useMemo(() => [...new Set(COUNTRIES.flatMap((c) => [...c.un, ...c.cpi, ...c.rate, ...c.y10]))], []);
+  const ids = useMemo(() => [...new Set(COUNTRIES.flatMap((c) => [...c.un, ...c.cpi, ...c.rate, ...c.y10]).concat(Object.values(FX)))], []);
   const { series, loading, error, refreshing, reload } = useSeries(ids, FROM);
   const [open, setOpen] = useState(null);
   const rows = COUNTRIES.map((co) => {
     const un = cell(series, co.un), cpi = cell(series, co.cpi), rate = cell(series, co.rate), y10 = cell(series, co.y10);
-    const real = cpi && rate ? { v: rate.v - cpi.v, d: 0, real: true } : null;
+    const real = cpi && rate ? { v: rate.v - cpi.v, d: 0, real: true, tip: `Policy rate (${fmtDay(rate.date)}) minus inflation (${monthOf(cpi.date)})` } : null;
     return { ...co, cells: { un, cpi, rate, real, y10 } };
   });
   const releases = rows.flatMap((r) => ['un', 'cpi', 'rate', 'y10'].map((k) => r.cells[k] && { country: r.c, flag: r.flag, k, ...r.cells[k] }).filter(Boolean))
@@ -87,13 +123,15 @@ export default function G10() {
                     <td><span className="g10-flag">{r.flag}</span> {r.c}</td>
                     {COLS.map((col) => {
                       const c = r.cells[col.k];
-                      if (!c) return <td key={col.k} className="g10-cell muted">n/a<small>—</small></td>;
+                      if (!c) { const old = r[col.k] && lastSeen(series, r[col.k]); return <td key={col.k} className="g10-cell muted" title={old ? 'The source hasn’t published a newer figure, so an old one isn’t shown as current' : undefined}>n/a<small>{old ? `ends ${monthOf(old)}` : '—'}</small></td>; }
+                      const euro = c.id === 'CP0000EZ19M086NEST';
                       const dl = delta(col.k, c);
                       const clickable = !c.real;
                       return (
-                        <td key={col.k} className={`g10-cell ${clickable ? 'click' : ''}`} onClick={() => clickable && setOpen(c.id)} title={clickable ? `${c.s.def.label} — ${fmtDay(c.date)}. Click for 5-year history.` : col.tip}>
+                        <td key={col.k} className={`g10-cell ${clickable ? 'click' : ''}`} onClick={() => clickable && setOpen(c.id)} title={clickable ? `${c.s.def.label} — ${fmtDay(c.date)}. Click for 5-year history.` : c.tip}>
                           <b className={col.k === 'real' ? dl.cls : ''}>{c.v.toFixed(col.k === 'un' || col.k === 'cpi' ? 1 : 2)}%</b>
                           <small className={dl.cls}>{dl.text}</small>
+                          {!c.real && <small className="muted">{euro ? 'euro area, ' : ''}{monthOf(c.date)}</small>}
                         </td>
                       );
                     })}
@@ -102,8 +140,9 @@ export default function G10() {
               </tbody>
             </table>
           </div>
-          <p className="muted g10-note">Click any cell for its 5-year history. Green = easier conditions: lower unemployment, inflation moving toward 2%, a falling policy rate. Changes are against the previous print (3 months for daily rates).</p>
-          <div className="card g10-rel">
+          <p className="muted g10-note">Click any cell for its 5-year history. The month under each figure is the period it covers, so rows aren’t always from the same month. Green = easier conditions: lower unemployment, inflation moving toward 2%, a falling policy rate. Changes are against the previous print (3 months for daily rates).</p>
+          <RateGap series={series} />
+          <div className="card g10-rel" style={{ marginTop: 14 }}>
             <div className="g10-rel-head"><b>Recent releases</b><span className="muted"> · latest prints</span></div>
             <div className="tbl-wrap">
               <table className="tbl">

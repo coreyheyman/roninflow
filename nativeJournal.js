@@ -2,6 +2,7 @@
 import { takesBalance } from './src/lib/balance.js';
 import { applyConnectBatch } from './src/lib/connectSync.js';
 import { matchShot, pickTrade } from './src/lib/shotMatch.js';
+import { shotDoubt, shotKey } from './src/lib/tradeRecord.js';
 import { linkedTrades, shareTargets } from './src/lib/linkedTrades.js';
 import { allRules, allTiers } from './src/lib/riskRules.js';
 import { setHomeTimeZone, homeTimeZone } from './src/lib/stats.js';
@@ -11,7 +12,7 @@ export function fileShots(state, batch, now = Date.now()) {
   for (const item of batch.items) {
     if (done.size >= 20) break;
     const link = '/api/data/images/' + item.id;
-    if (state.trades.some(t => t.screenshots?.includes(link)) ||
+    if (state.trades.some(t => t.screenshots?.some(x => shotKey(x) === item.id)) ||
         Object.values(state.diary || {}).some(day => day.images?.some(i => i.id === item.id))) {
       done.add(item.id);
       continue;
@@ -23,6 +24,7 @@ export function fileShots(state, batch, now = Date.now()) {
       const targets = shareTargets(state.settings.reviewSync, state.accounts, trade.accountId);
       for (const t of [trade, ...linkedTrades(trade, state.trades, targets)]) {
         t.screenshots = [...new Set([...(t.screenshots || []), link])];
+        t.shotInfo = {...(t.shotInfo || {}), [item.id]: {name:item.name, at:item.takenAt, auto:true, doubt:shotDoubt(match, trade, symbol)}};
       }
     } else {
       if (!batch.daysOnly && now - item.takenAt < (batch.after + 10) * 60000) continue;

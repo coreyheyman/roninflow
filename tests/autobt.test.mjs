@@ -129,8 +129,16 @@ test('stop and limit entries, trailing stop, break-even, risk sizing and MAE / M
 test('TradingView-style intrabar path: a bar opening near its high goes up first', () => {
   const d = data(1, 30, (i, k) => (k < 5 ? flat(100) : k === 5 ? [100, 101, 100, 101] : k === 6 ? [101, 101, 101, 101] : k === 8 ? [103.5, 104, 98, 100] : flat(101)));
   const s = spec({ long: [{ a: { k: 'close' }, op: 'xa', b: { k: 'value', v: 100.5 } }], stop: { type: 'ticks', v: 8 }, target: { type: 'ticks', v: 8 } });
-  assert.equal(E.run(d, s).trades[0].r, 'stop', 'worst case by default');
-  assert.equal(E.run(d, { ...s, path: 'ohlc' }).trades[0].r, 'target', 'open nearer the high: target first');
+  // The original opening print already clears the resting target at 103.
+  for (const path of ['worst','ohlc']) {
+    const gap = E.run(d, {...s,path}).trades[0];
+    assert.deepEqual([gap.r,gap.xp,gap.ambiguous], ['target',103.5,0]);
+  }
+  // Move the open inside the bracket for a genuinely ambiguous bar.
+  const inside = {t:d.t,o:d.o.slice(),h:d.h,l:d.l,c:d.c,v:d.v};
+  inside.o[8]=102.75;
+  assert.equal(E.run(inside, s).trades[0].r, 'stop', 'worst case by default');
+  assert.equal(E.run(inside, { ...s, path: 'ohlc' }).trades[0].r, 'target', 'open nearer the high: target first');
 });
 
 test('report figures', () => {

@@ -53,6 +53,7 @@ export function createRollVolume({ log = () => {}, fetchImpl = (...x) => fetch(.
   const cache = new Map(); // root → { at, data }
   const inflight = new Map();
   async function bars(sym) {
+    if (process.env.RFX_EDITION === 'community') throw new Error('Delayed quotes unavailable in this edition.');
     const r = await fetchImpl(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=1h&range=5d`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(12000) });
     const j = await r.json().catch(() => null);
     if (!r.ok || j?.chart?.error) throw new Error(j?.chart?.error?.description || `Yahoo answered ${r.status}`);

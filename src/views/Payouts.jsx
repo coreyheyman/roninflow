@@ -3,10 +3,24 @@ import { Plus, Pencil, Trash, HandCoins } from 'lucide-react';
 import { useStore, navigate } from '../store/store';
 import { Modal, ModalHead, Private, Confirm, useToast, Popover, DateRange } from '../components/ui';
 import { fmtDate, fmtMoney, todayKey } from '../lib/stats';
-import { PAYOUT_STATUSES, PAYOUT_METHODS, portfolioStats, accountBought } from '../lib/accountStats';
+import { PAYOUT_STATUSES, PAYOUT_METHODS, portfolioStats, accountBought, feeLog, costsIn, payoutStep, sinceLastPayout } from '../lib/accountStats';
+import { withdrawnFrom } from '../lib/balance';
 
 const query = () => new URLSearchParams((window.location.hash.split('?')[1] || ''));
 const STATUS_CLS = { Paid: 'Active', Pending: 'Passed', Rejected: 'Breached' }; // reuse the account status pill colours
+
+/** What the account has done since its last payout, next to a new request. */
+function SinceLast({ accountId, editing }) {
+  const { state } = useStore();
+  const a = state.accounts.find((x) => x.id === accountId);
+  const f = useMemo(() => a && sinceLastPayout(a, (state.payouts || []).filter((p) => p.id !== editing), state.trades), [a, state.payouts, state.trades, editing]);
+  if (!f || !f.days) return null;
+  return (
+    <div className="full muted" style={{ fontSize: 12.5, lineHeight: 1.6 }}>
+      {f.since ? `Since the last payout on ${fmtDate(f.since)}` : 'Since the account started'}: <Private>{fmtMoney(f.net, { sign: true })}</Private> over {f.days} trading day{f.days === 1 ? '' : 's'}, {f.green} of them green{f.bestShare !== null ? <>. The best day was {Math.round(f.bestShare)}% of the profit</> : ''}. Check your firm’s own rules: they aren’t known here.
+    </div>
+  );
+}
 
 function PayoutForm({ payout, presetAccount, onClose }) {
   const { state, addPayout, updatePayout } = useStore();
@@ -27,7 +41,9 @@ function PayoutForm({ payout, presetAccount, onClose }) {
   const ok = f.accountId && amount > 0 && f.date;
   const save = () => {
     const rec = { ...f, amount, gross: f.gross === '' ? null : gross };
-    if (payout) updatePayout(payout.id, rec); else addPayout(rec);
+    // a change of status is dated like one made from the list, but a date you typed yourself stays
+    if (payout) updatePayout(payout.id, { ...rec, ...(payout.status !== rec.status ? { ...payoutStep(payout, rec.status, rec.date), date: rec.date } : {}) });
+    else addPayout({ ...rec, requestedAt: rec.date, history: [{ status: rec.status, at: new Date().toISOString() }] });
     toast(payout ? 'Payout updated' : `Payout of ${fmtMoney(amount, { dp: 0 })} added`);
     onClose();
   };
@@ -56,6 +72,13 @@ function PayoutForm({ payout, presetAccount, onClose }) {
         <div className="field full"><label className="label">Method</label>
           <div className="row gap6 wrap">{PAYOUT_METHODS.map((m) => <button key={m} type="button" className={`chip ${f.method === m ? 'on' : ''}`} onClick={() => setF((x) => ({ ...x, method: m }))}>{m}</button>)}</div>
         </div>
+        <div className="field full"><label className="label">Did it come out of this account’s balance?</label>
+          <select className="select" value={f.fromBalance === true ? 'yes' : f.fromBalance === false ? 'no' : 'auto'} onChange={(e) => setF((x) => ({ ...x, fromBalance: e.target.value === 'auto' ? undefined : e.target.value === 'yes' }))}>
+            <option value="auto">Work it out from the balance</option><option value="yes">Yes, the balance went down</option><option value="no">No, the firm paid it separately</option>
+          </select>
+          <span className="muted" style={{ fontSize: 12, marginTop: 4 }}>Money you took out is never counted as a trading loss or a drawdown.</span>
+        </div>
+        <SinceLast accountId={f.accountId} editing={payout?.id} />
         <div className="field full"><label className="label">Notes</label><textarea className="textarea" style={{ minHeight: 70 }} value={f.notes} onChange={set('notes')} placeholder="Payout cycle, anything worth remembering…" /></div>
         {f.status !== 'Paid' && <div className="full muted" style={{ fontSize: 12.5 }}>Only payouts marked <b>Paid</b> count toward your return on investment. Pending ones are shown separately.</div>}
       </div>
@@ -68,7 +91,7 @@ function PayoutForm({ payout, presetAccount, onClose }) {
 }
 
 export default function Payouts() {
-  const { state, deletePayout, updatePayout } = useStore();
+  const { state, deletePayout, setPayoutStatus } = useStore();
   const toast = useToast();
   const payouts = state.payouts || [];
   const [form, setForm] = useState(null); // { payout?, account? }
@@ -86,10 +109,11 @@ export default function Payouts() {
   const inR = (k) => !ranged || (!!k && (!range.from || k.slice(0, 10) >= range.from) && (!range.to || k.slice(0, 10) <= range.to));
   // in a period: payouts received in it, and the accounts bought in it (their cost)
   const periodPayouts = useMemo(() => payouts.filter((p) => inR(p.date)), [payouts, range]); // eslint-disable-line react-hooks/exhaustive-deps
-  const periodAccounts = useMemo(() => (ranged ? state.accounts.filter((a) => inR(accountBought(a))) : state.accounts), [state.accounts, range]); // eslint-disable-line react-hooks/exhaustive-deps
+  const periodAccounts = useMemo(() => (ranged ? state.accounts.filter((a) => inR(accountBought(a)) || feeLog(a).some((f) => inR(f.date))).map((a) => costsIn(a, inR)) : state.accounts), [state.accounts, range]); // eslint-disable-line react-hooks/exhaustive-deps
   const st = useMemo(() => portfolioStats(periodAccounts, periodPayouts, state.trades), [periodAccounts, periodPayouts, state.trades]);
   const list = useMemo(() => periodPayouts.filter((p) => acct === 'all' || p.accountId === acct).sort((a, b) => (b.date || '').localeCompare(a.date || '')), [periodPayouts, acct]);
   const name = (id) => state.accounts.find((a) => a.id === id)?.name || id;
+  const outOf = useMemo(() => state.accounts.map((a) => [a, withdrawnFrom(state, a.id, state.settings.sync?.balances?.[a.id]?.at)]).filter(([, v]) => v > 0), [state]);
   const usedAccounts = [...new Set(payouts.map((p) => p.accountId))];
   const M = ({ v, sign }) => <Private>{fmtMoney(v, { dp: 0, sign })}</Private>;
   const yearPaid = payouts.filter((p) => p.status === 'Paid' && (p.date || '').startsWith(String(new Date().getFullYear()))).reduce((s, p) => s + Number(p.amount || 0), 0);
@@ -107,7 +131,7 @@ export default function Payouts() {
       <div className="rv-tiles acct-kpis" style={{ marginBottom: 22 }}>
         <div className="rv-tile pos"><div className="rv-tile-l">Total received</div><div className="rv-tile-v"><M v={st.paid} /></div><div className="rv-tile-s">{st.payouts} payout{st.payouts === 1 ? '' : 's'}{ranged ? ' in this period' : ''}</div></div>
         {ranged
-          ? <div className="rv-tile"><div className="rv-tile-l">Account costs</div><div className="rv-tile-v"><M v={st.spent} /></div><div className="rv-tile-s">accounts bought in this period</div></div>
+          ? <div className="rv-tile"><div className="rv-tile-l">Account costs</div><div className="rv-tile-v"><M v={st.spent} /></div><div className="rv-tile-s">accounts bought and fees paid in this period</div></div>
           : <div className="rv-tile"><div className="rv-tile-l">This year</div><div className="rv-tile-v"><M v={yearPaid} /></div><div className="rv-tile-s">{new Date().getFullYear()}</div></div>}
         <div className="rv-tile"><div className="rv-tile-l">Average payout</div><div className="rv-tile-v"><M v={st.avgPayout} /></div><div className="rv-tile-s">paid payouts only</div></div>
         <div className={`rv-tile ${st.pending ? 'warn' : ''}`}><div className="rv-tile-l">Pending</div><div className="rv-tile-v"><M v={st.pending} /></div><div className="rv-tile-s">requested, not received</div></div>
@@ -133,6 +157,7 @@ export default function Payouts() {
               </Popover>
             </div>
           )}
+          {outOf.length > 0 && !ranged && <p className="muted" style={{ fontSize: 12.5, margin: '0 0 14px' }}>Paid payouts so far, before any split: {outOf.map(([a, v], i) => <span key={a.id}>{i ? ' · ' : ''}{a.name || a.id} <Private>{fmtMoney(v, { dp: 0 })}</Private></span>)}. Accounts shows whether each one came out of the balance.</p>}
           {list.length === 0 && <div className="panel empty" style={{ marginBottom: 16 }}>No payouts in this period.</div>}
           <div className="tbl-wrap" style={list.length ? undefined : { display: 'none' }}>
             <table className="tbl">
@@ -140,13 +165,13 @@ export default function Payouts() {
               <tbody>
                 {list.map((p) => (
                   <tr key={p.id} onClick={() => setForm({ payout: p })}>
-                    <td>{p.date ? fmtDate(p.date) : '—'}</td>
+                    <td>{p.date ? fmtDate(p.date) : '—'}{p.requestedAt && p.requestedAt !== p.date && <div className="muted" style={{ fontSize: 11.5 }}>asked {fmtDate(p.requestedAt)}</div>}</td>
                     <td style={{ fontWeight: 500 }}>{name(p.accountId)}</td>
                     <td className={p.status === 'Paid' ? 'pos' : p.status === 'Pending' ? 'warn' : 'muted'} style={{ fontWeight: 500 }}><M v={Number(p.amount)} /></td>
                     <td className="muted">{p.gross ? <M v={Number(p.gross)} /> : '—'}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <Popover trigger={({ toggle }) => <button className={`status ${STATUS_CLS[p.status] || ''}`} onClick={toggle} title="Change status">{p.status}</button>}>
-                        {(close) => PAYOUT_STATUSES.map((x) => <button key={x} className={`pop-item ${p.status === x ? 'on' : ''}`} onClick={() => { updatePayout(p.id, { status: x }); close(); }}>{x}</button>)}
+                        {(close) => PAYOUT_STATUSES.map((x) => <button key={x} className={`pop-item ${p.status === x ? 'on' : ''}`} onClick={() => { setPayoutStatus(p.id, x); close(); if (x === 'Paid' && p.status !== 'Paid') toast('Marked as paid today. Open it to change the date.'); }}>{x}</button>)}
                       </Popover>
                     </td>
                     <td className="muted">{p.method || '—'}</td>

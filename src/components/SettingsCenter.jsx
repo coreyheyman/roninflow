@@ -210,7 +210,9 @@ function Prices() {
             <div className="col gap4" style={{ flex: "1 1 300px" }}>
               <span style={{ fontSize: 12.5 }}>Send ticks around my trades too</span>
               <span className="muted" style={{ fontSize: 12 }}>
-                In the background, the add-ons also send every trade (tick) from the hour before your first trade to the hour after your last, for the last {cfg.ticks?.days || 14} days — so replays of those days go tick by tick right away. A replay you’re watching always comes first. Needs this release’s add-ons (ATAS: Journal Sync 1.5.1, on a chart of that market).
+                In the background, the add-ons also send every trade (tick) from the hour before your first trade to the hour after your last, for the last {cfg.ticks?.days || 14} days — so replays of those days go tick by tick right away. A replay you’re watching always comes first. {cfg.ticks?.days > 100 ? 'RoninFlowX loads past days from Rithmic, newest first, while it is open and connected.' : 'Needs this release’s add-ons (ATAS: Journal Sync 1.5.1, on a chart of that market).'}
+                {cfg.ticks?.none > 0 && ` ${cfg.ticks.none} more ${cfg.ticks.none === 1 ? 'hour isn’t' : 'hours aren’t'} available from the data feed.`}
+                {cfg.ticks?.why && ` RoninFlowX says: ${cfg.ticks.why}.`}
               </span>
             </div>
             <div className="row gap8">
@@ -253,6 +255,52 @@ function Prices() {
   );
 }
 
+/** The built-in journal's sync with a standalone RoninFlow: who has what, the last good sync, and conflicts to settle. */
+function PairSync() {
+  const toast = useToast();
+  const { storage } = useStore();
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const read = () => fetch('/api/pair', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => live && setSt(j)).catch(() => {});
+    read(); const id = setInterval(read, 5000);
+    return () => { live = false; clearInterval(id); };
+  }, []);
+  const pick = async (id, side) => {
+    setBusy(true);
+    try { const j = await (await fetch('/api/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, side }) })).json(); if (j.status) setSt(j.status); toast(j.ok ? 'Both journals now have that version' : j.error); } catch { toast('The journal didn’t answer'); }
+    setBusy(false);
+  };
+  const show = (v) => (v == null || v === '' ? '(empty)' : typeof v === 'string' ? v.replace(/<[^>]+>/g, ' ').trim().slice(0, 400) || '(empty)' : JSON.stringify(v).slice(0, 400));
+  const clashes = storage.clashes || [];
+  if ((!st || st.available === false) && !clashes.length) return null;
+  return (
+    <>
+      {st && st.available !== false && <div className="panel col gap8" style={{ padding: 14 }}>
+        <div className="row between"><b style={{ fontWeight: 600 }}>Sync with the standalone journal</b><span className={st.on ? (st.conflicts.length ? 'warn' : 'pos') : 'muted'} style={{ fontSize: 12.5 }}>{st.status}</span></div>
+        {!st.on ? <div className="muted" style={{ fontSize: 12.5 }}>Off. Turn it on in RoninFlowX: RoninFlow Suite settings, Sync with standalone RoninFlow.</div> : <>
+          <div className="muted" style={{ fontSize: 12.5 }}>This is the built-in journal, and it saves on its own. {st.okAt ? `Both matched at ${fmtTime12(new Date(st.okAt))} on ${fmtDate(todayOf(st.okAt))}.` : 'No complete sync yet since RoninFlowX started.'}{st.missing > 0 ? ` ${st.missing} picture${st.missing === 1 ? ' is' : 's are'} missing from both.` : ''}</div>
+          {st.conflicts.map((c) => (
+            <div key={c.id} className="pair-clash">
+              <b>{c.name}</b>
+              <div><span className="muted">Built-in</span><p>{show(c.left)}</p><button className="btn xs" disabled={busy} onClick={() => pick(c.id, 'left')}>Keep this one</button></div>
+              <div><span className="muted">Standalone</span><p>{show(c.right)}</p><button className="btn xs" disabled={busy} onClick={() => pick(c.id, 'right')}>Keep this one</button></div>
+            </div>
+          ))}
+          {st.snapshots?.length > 0 && <div className="muted" style={{ fontSize: 12 }}>Before a sync changes anything, a copy of both journals is saved. The newest {st.snapshots.length} are in the sync folder next to your backups.</div>}
+        </>}
+      </div>}
+      {clashes.length > 0 && <div className="panel col gap8" style={{ padding: 14 }}>
+        <b style={{ fontWeight: 600 }}>Changed in two windows at once</b>
+        <div className="muted" style={{ fontSize: 12.5 }}>This window’s version was kept. The other one is here until you reload, so you can copy anything you need.</div>
+        {clashes.map((c, i) => <div key={i} className="pair-clash"><b>{c.path.at(-1)}</b><div><span className="muted">The other window</span><p>{show(c.theirs)}</p><button className="btn xs" onClick={() => navigator.clipboard?.writeText(c.theirs).then(() => toast('Copied'))}>Copy</button></div></div>)}
+      </div>}
+    </>
+  );
+}
+const todayOf = (iso) => { const d = new Date(iso), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+
 function Backups() {
   const toast = useToast();
   const [info, setInfo] = useState(null);
@@ -266,6 +314,7 @@ function Backups() {
   if (info === false) return <div className="muted">The journal server isn’t reachable. In browser-only mode, use the user menu → Export backup.</div>;
   return (
     <div className="col gap16">
+      <PairSync />
       <div className="panel col gap8" style={{ padding: 14 }}>
         <div className="row between"><b style={{ fontWeight: 600 }}>Automatic daily backups</b><button className="btn xs" disabled={busy} onClick={async () => { if (await call('backup', {})) toast('Backup made'); }}><Archive size={12} /> Back up now</button></div>
         <div className="muted" style={{ fontSize: 12.5 }}>A copy of your journal (and your connections) is saved every day in <code>{info.dataDir}/backups</code>. Copy that folder to another drive or cloud storage now and then.</div>

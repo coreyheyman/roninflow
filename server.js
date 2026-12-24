@@ -20,8 +20,10 @@ import { fileURLToPath } from 'node:url';
 import { createAtasHandler } from './atas-sync.js';
 import { createRiskHandler } from './risk-enforce.js';
 import { createHudHandler } from './hud.js';
+import { createReplayHandler } from './replayRuns.js';
 import { metatraderDirs, journalDropDirs } from './connect-apis.js';
 import { createAiProxy } from './ai-proxy.js';
+import { createAssistHandler } from './assist.js';
 import { createCandleHandler } from './candles.js';
 import { createConnectHandler } from './connect.js';
 import { createVault } from './secrets.js';
@@ -102,10 +104,16 @@ const mounted = (prefix, handler) => (req, res) => {
 };
 const atasRoute = mounted('/api/atas', atas);
 const aiRoute = mounted('/api/ai', ai);
+// RoninFlowX's chart assistant uses the provider and key chosen in Coach settings (read fresh each time).
+const assistApi = createAssistHandler({
+  readCoach: () => { try { const j = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'journal.json'), 'utf8')); return (j.state || j).settings?.coach; } catch { return null; } },
+  getVault: () => vaultRef,
+});
 
 const config = createConfig(DATA_DIR);
 const dataApi = createDataHandler(DATA_DIR);
 const readTrades = () => { const j = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'journal.json'), 'utf8')); return (j.state || j).trades; };
+const replayApi = createReplayHandler({ data: dataApi, orders: atas.ordersBetween, log }); // RoninFlowX's market replay
 const vault = createVault(DATA_DIR); // encrypted API keys / broker logins (data/secret.key + data/vault.json)
 vaultRef = vault;
 const systemApi = createSystemHandler(root, DATA_DIR, { log });
@@ -220,6 +228,11 @@ function handle(req, res) {
     const addonRoute = /^\/api\/atas\/(trades|heartbeat|reset)/.test(req.url) || riskAddon;
     // ATAS on another computer (the journal on a Mac, Linux box or home server) sends the Webhook / API token instead
     if (addonRoute && !loopback && !isReplica && (req.method === 'POST' || riskAddon) && connectApi.tokenOk(req, false)) return riskAddon ? (req.url.startsWith('/api/atas/hud') || req.url.startsWith('/api/suite') ? hudApi(req, res) : riskApi(req, res)) : atasRoute(req, res);
+    // The chart assistant in RoninFlowX on this PC, like the add-on routes, needs no sign-in; never from elsewhere.
+    // RoninFlowX calls it from its own process, which sends no Origin: a web page open in a browser on this PC
+    // always does, so it can't spend the user's AI credits.
+    if (req.url.startsWith('/api/suite/replay')) return loopback && !isReplica && !req.headers.origin ? replayApi(req, res) : sendJson(res, 403, { error: 'forbidden' });
+    if (req.url.startsWith('/api/ai/assist')) return loopback && !isReplica && !req.headers.origin ? assistApi(req, res) : sendJson(res, 403, { error: 'forbidden' });
     const needLogin = !isReplica && (!loopback || (config.get().requireLocal && !addonRoute));
     if (needLogin) {
       // Another device on the network: network access must be on, and it must sign in with the password.
@@ -245,6 +258,14 @@ function handle(req, res) {
     if (req.url.startsWith('/api/candles')) return candleApi(req, res);
     if (req.url.startsWith('/api/connect')) return connectApi(req, res, { trusted: true, loopback });
     if (req.url.startsWith('/api/system')) return isReplica ? sendJson(res, 403, { error: 'forbidden' }) : systemApi(req, res);
+    if (req.url.startsWith('/api/pair')) {
+      if (isReplica || !loopback) return sendJson(res, 403, { error: 'forbidden' });
+      if (req.method === 'GET') return sendJson(res, 200, pairSync ? pairSync.status() : { available: false });
+      let text = '';
+      req.on('data', (c) => { text += c; if (text.length > 1e4) req.destroy(); });
+      req.on('end', () => { let b = {}; try { b = JSON.parse(text); } catch { /* refused below */ } Promise.resolve(pairSync ? pairSync.resolve(b.id, b.side) : { ok: false, error: 'Not available here.' }).catch((e) => ({ ok: false, error: e.message })).then((r) => sendJson(res, 200, { ...r, status: pairSync?.status() })); });
+      return undefined;
+    }
     if (req.url.startsWith('/api/shots')) return isReplica ? sendJson(res, 403, { error: 'forbidden' }) : shotsApi(req, res);
     if (req.url.startsWith('/api/macro/gex')) return gexApi(req, res);
     if (req.url.startsWith('/api/macro/news')) return newsApi(req, res);
@@ -265,6 +286,7 @@ function handle(req, res) {
 // Loopback only while network access is off; all interfaces (IPv4 + IPv6) while it's on.
 let servers = [];
 // The desktop host owns this child. Exit on IPC disconnect even after a crash.
+let pairSync = null; // the built-in journal's sync with a standalone one
 const embedded = process.env.RFX_EMBEDDED_JOURNAL === '1';
 if (embedded) {
   if (process.send) process.once('disconnect', () => process.exit(0));
@@ -274,7 +296,7 @@ if (embedded) {
     setInterval(run, 2000).unref();
     run();
     if (process.send) {
-      const sync = standaloneSync(DATA_DIR, dataApi, status => process.send?.({type:'sync', status}));
+      const sync = pairSync = standaloneSync(DATA_DIR, dataApi, status => process.send?.({type:'sync', status}));
       process.on('message', m => { if (m?.type==='pair') sync.configure(m); });
       setInterval(sync.tick, 15000).unref();
     }

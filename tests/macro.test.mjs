@@ -56,13 +56,13 @@ test('CFTC rows merge by market and date (revisions replace)', () => {
   assert.equal(m['088691'].name, 'GOLD - COMMODITY EXCHANGE INC.');
 });
 
-test('next COT release is the Friday after next Tuesday, 3:45 PM ET', () => {
-  assert.equal(new Date(nextCotRelease('2026-11-03')).toISOString(), '2026-11-13T20:45:00.000Z');
+test('next COT release, 3:45 PM ET, a business day later around Veterans Day', () => {
+  assert.equal(new Date(nextCotRelease('2026-11-03')).toISOString(), '2026-11-16T20:45:00.000Z');
 });
 
 test('COT stats: net, change, % long, index and crowding', () => {
   const rows = [];
-  for (let i = 0; i < 60; i++) rows.push([`2026-${String(1 + Math.floor(i / 5)).padStart(2, '0')}-0${(i % 5) + 1}`, 1000, 400 + i * 5, 300, 200, 500, 50, 40]);
+  for (let i = 0; i < 60; i++) rows.push([new Date(Date.UTC(2025, 9, 7) + i * 7 * 864e5).toISOString().slice(0, 10), 1000, 400 + i * 5, 300, 200, 500, 50, 40]);
   const s = cotStats(rows, 52);
   assert.equal(s.spec, 400 + 59 * 5 - 300);
   assert.equal(s.specChg, 5);
@@ -243,7 +243,7 @@ test('COT: three years for new markets, picks the code that is still published, 
   assert.equal(mine.code, 'XYZ123');
   assert.equal(mine.label, 'LUMBER');
   assert.equal(r.body.reportDate, '2026-11-03');
-  assert.equal(r.body.nextRelease, '2026-11-13T20:45:00.000Z');
+  assert.equal(r.body.nextRelease, '2026-11-16T20:45:00.000Z');
   assert.ok(COT_MARKETS.length >= 25);
 });
 
@@ -259,7 +259,7 @@ test('COT: before the next release nothing is fetched; after it, only the last f
   t += 3 * 3600e3;
   await call(h, '/api/macro/cot');
   assert.equal(urls.length, n, 'report not due yet');
-  t = Date.parse('2026-11-13T21:00:00Z');
+  t = Date.parse('2026-11-16T21:00:00Z');
   const r = await call(h, '/api/macro/cot');
   assert.equal(r.body.refreshing, true);
   await new Promise((ok) => setTimeout(ok, 20));

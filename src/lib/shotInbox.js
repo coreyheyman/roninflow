@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import { useStore } from '../store/store';
 import { useToast } from '../components/ui';
 import { matchShot, pickTrade } from './shotMatch';
+import { shotDoubt, shotKey } from './tradeRecord';
 import { chartCaption, guessSymbol, nameSymbol, retimeCaption } from './chartLabel';
 import { IS_VIEWER } from './shareMode';
 import { IS_DEMO } from './demoMode';
@@ -77,7 +78,8 @@ export function useShotInbox() {
             const t = ref.current.state.trades.find((x) => x.id === t0.id) || t0;
             // a link to the picture the server already copied — not the picture itself inside the journal
             const link = `/api/data/images/${it.id}`;
-            if (!(t.screenshots || []).includes(link)) updateTrade(t.id, { screenshots: [...(t.screenshots || []), link] });
+            // a picture already filed anywhere stays where it is, even if you moved it yourself
+            if (!ref.current.state.trades.some((x) => (x.screenshots || []).some((y) => shotKey(y) === it.id))) updateTrade(t.id, (x) => ({ screenshots: [...(x.screenshots || []), link], shotInfo: { ...(x.shotInfo || {}), [it.id]: { name: it.name, at: it.takenAt, auto: true, doubt: shotDoubt(m, t, caption) } } }));
             said.push(`${t.symbol} ${t.direction} ${fmtTime12(t.entry)}`);
           } else {
             const dayTrades = state.trades.filter((t) => String(t.entry).slice(0, 10) === m.day);

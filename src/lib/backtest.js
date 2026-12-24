@@ -1,16 +1,15 @@
 // Backtesting: simulated trading on the replay (positions, bracket orders, fills) and "what-if" tests that re-run
 // your real trades under different rules. Pure functions — the chart and the Backtest page call these.
 
-// $ per 1.00 point move, per contract — most futures roots; anything else defaults to 1 (stocks, crypto, forex units)
-export const POINT_VALUES = {
-  ES: 50, MES: 5, NQ: 20, MNQ: 2, YM: 5, MYM: 0.5, RTY: 50, M2K: 5,
-  CL: 1000, MCL: 100, QM: 500, NG: 10000, QG: 2500, GC: 100, MGC: 10, SI: 5000, SIL: 1000, HG: 25000, PL: 50, PA: 100,
-  ZB: 1000, UB: 1000, ZN: 1000, ZF: 1000, ZT: 2000, ZC: 50, ZS: 50, ZW: 50, HE: 400, LE: 400,
-  '6E': 125000, M6E: 12500, '6B': 62500, M6B: 6250, '6A': 100000, M6A: 10000, '6J': 12500000, '6C': 100000, '6S': 125000, '6N': 100000, '6M': 500000,
-  BTC: 5, MBT: 0.1, ETH: 50, MET: 0.1,
-};
-const ROOTS = Object.keys(POINT_VALUES).sort((a, b) => b.length - a.length);
-export const rootOf = (s) => { const u = String(s || '').toUpperCase().trim(); return ROOTS.find((r) => u.startsWith(r)) || u; };
+import { POINT_VALUES, rootSymbol } from './pairing.js';
+export { POINT_VALUES };
+// An exact stock or spot market must never inherit a similarly named futures contract.
+export function rootOf(symbol) {
+  const raw = String(symbol || '').trim().toUpperCase();
+  if (/^(STOCK|CRYPTO|OPTION):/.test(raw) || raw.includes('/', 1)) return raw;
+  const root = rootSymbol(raw);
+  return Object.hasOwn(POINT_VALUES, root) ? root : raw;
+}
 export const pointValueOf = (symbol) => POINT_VALUES[rootOf(symbol)] ?? 1;
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -96,9 +95,12 @@ export function stepBar(pos, bar, barSec = 60) {
   const stopHit = stop != null && (dir > 0 ? l <= stop : h >= stop);
   const targetHit = target != null && (dir > 0 ? h >= target : l <= target);
   const at = t + Math.min(30, Math.max(1, Math.floor(barSec / 2)));
+  // A known opening print precedes either extreme, even on a dual-touch bar.
+  if (targetHit && (o - target) * dir >= 0) return { ...flatten(pos, o, t), hit: 'target' };
   if (stopHit) {
     const px = dir > 0 ? Math.min(o, stop) : Math.max(o, stop);
-    return { ...flatten(pos, px, at), hit: 'stop' };
+    const gap = (o - stop) * dir <= 0;
+    return { ...flatten(pos, px, gap ? t : at), hit: 'stop', ...(targetHit && !gap ? { ambiguous: true } : {}) };
   }
   if (targetHit) {
     const px = dir > 0 ? Math.max(o, target) : Math.min(o, target);
@@ -130,7 +132,7 @@ export function stepOrders(pos, orders, bar, barSec = 60, bracketsFor = () => ({
   const at = t + Math.min(30, Math.max(1, Math.floor(barSec / 2)));
   const closed = [], filled = [];
   const first = stepBar(pos, bar, barSec);
-  if (first.closed) closed.push({ closed: first.closed, why: first.hit });
+  if (first.closed) closed.push({ closed: first.closed, why: first.hit, ambiguous: first.ambiguous });
   pos = first.pos;
   let left = [...(orders || [])];
   const reached = left.filter((ord) => trips(ord, h, l)).sort((a, b) => Math.abs(fillAt(a, o) - o) - Math.abs(fillAt(b, o) - o));
@@ -140,15 +142,23 @@ export function stepOrders(pos, orders, bar, barSec = 60, bracketsFor = () => ({
     const px = fillAt(ord, o);
     const have = posQty(pos);
     const opens = !have || pos.dir === ord.side || ord.qty > have;
-    const m = marketOrder(pos, ord.side, ord.qty, px, at, opens ? bracketsFor(ord.side, px) : {});
+    const m = marketOrder(pos, ord.side, ord.qty, px, px === o ? t : at, opens ? bracketsFor(ord.side, px) : {});
     if (m.closed) closed.push({ closed: m.closed, why: 'order' });
     pos = m.pos;
     filled.push({ order: ord, price: px });
   }
-  if (filled.length && pos && posQty(pos) && pos.stop != null && (pos.dir > 0 ? l <= pos.stop : h >= pos.stop)) {
-    const f = flatten(pos, pos.stop, at);
-    closed.push({ closed: f.closed, why: 'stop' });
-    pos = null;
+  if (filled.length && pos && posQty(pos)) {
+    const last = filled[filled.length - 1];
+    const stop = pos.stop != null && (pos.dir > 0 ? l <= pos.stop : h >= pos.stop);
+    const target = pos.target != null && (pos.dir > 0 ? h >= pos.target : l <= pos.target);
+    // A resting limit may fill after the favourable extreme. Require a later
+    // crossing (the close) unless filled at open or on a breakout.
+    const confirmed = last.price === o || last.order.type === 'stop' || (bar[4] - pos.target) * pos.dir >= 0;
+    if (stop || (target && confirmed)) {
+      const f = flatten(pos, stop ? pos.stop : pos.target, at);
+      closed.push({ closed: f.closed, why: stop ? 'stop' : 'target', ambiguous: stop && target });
+      pos = null;
+    }
   }
   return { pos, orders: left, filled, closed };
 }

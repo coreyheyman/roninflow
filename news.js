@@ -6,7 +6,7 @@
 // runs your News Agents: when a line matters to one of them, an alert lands in the top-bar pill.
 //
 //   GET  /api/macro/news/config                 · POST /api/macro/news/config { sources?, custom?, extraMarkets?, ai?, yahoo?, finnhubKey? }
-//   GET  /api/macro/news/flow?hours=24          → { items, stories, markets }
+//   GET  /api/macro/news/flow?hours=24[&at=ms]  → { items, stories, markets }   at: as it stood then, only what had arrived
 //   GET  /api/macro/news/similar?id=&market=    → { items }   earlier lines with the same story and tone, and what the market did next
 //   GET  /api/macro/news/heatmap?market=ES      → { tiles, bias, trend }
 //   GET  /api/macro/news/agents                 · POST /api/macro/news/agents { action, agent }
@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { classify, impactsFor, chainFor, similarity, newsMarketOf, NEWS_MARKETS, DRIVERS, OPPOSITE, dataDriver, words } from './src/lib/newsRules.js';
+import { classify, impactsFor, chainFor, sameNews, newsMarketOf, NEWS_MARKETS, DRIVERS, OPPOSITE, dataDriver, words } from './src/lib/newsRules.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -84,16 +84,18 @@ export function createNewsHandler(dataDir, { log = () => {}, vault = null, fetch
   const status = {}; // feed id → { at, ok, n, error }
   const dayFile = (d) => path.join(dir, 'items', `${d}.json`);
   const days = new Map(); // date → items (loaded on demand)
-  const dayItems = (d) => { if (!days.has(d)) days.set(d, readJson(dayFile(d), [])); return days.get(d); };
+  const dayItems = (d) => { if (!days.has(d)) days.set(d, [...new Map(readJson(dayFile(d), []).map((x) => [x.id, x])).values()]); return days.get(d); }; // (some lines were once saved twice)
   const dirty = new Set();
   const flush = () => { for (const d of dirty) { try { writeJson(dayFile(d), dayItems(d)); } catch (e) { log('[news] save', e.message); } } dirty.clear(); };
-  const recent = (ms) => { // items newer than ms ago (today and the days before as needed)
+  // when a line could first be read here: feeds can carry it minutes or hours after its own time
+  const arrived = (x) => x.seen || x.t;
+  const recent = (ms, at = null) => { // items newer than ms ago (today and the days before as needed)
     const out = [];
-    const since = now() - ms;
-    for (let t = now(); t >= since - DAY; t -= DAY) out.push(...dayItems(nyDate(t)).filter((x) => x.t >= since));
+    const end = at || now(), since = end - ms;
+    for (let t = end; t >= since - DAY; t -= DAY) out.push(...dayItems(nyDate(t)).filter((x) => x.t >= since && (!at || arrived(x) <= at)));
     return out.sort((a, b) => b.t - a.t);
   };
-  const byId = (id) => { for (let t = now(), i = 0; i < 4; i++, t -= DAY) { const x = dayItems(nyDate(t)).find((y) => y.id === id); if (x) return x; } return null; };
+  const byId = (id) => { for (let t = now(), i = 0; i < KEEP_DAYS; i++, t -= DAY) { const x = dayItems(nyDate(t)).find((y) => y.id === id); if (x) return x; } return null; };
   const alertsFile = path.join(dir, 'alerts.json');
   let alerts = readJson(alertsFile, []);
   const saveAlerts = () => { alerts = alerts.slice(-500); writeJson(alertsFile, alerts); };
@@ -125,7 +127,7 @@ export function createNewsHandler(dataDir, { log = () => {}, vault = null, fetch
     ...(cfg.custom || []).filter((f) => f.on !== false && /^https?:\/\//.test(f.url)).map((f) => ({ ...f, every: 180 })),
   ];
   const seen = new Set();
-  for (let t = now(), i = 0; i < 3; i++, t -= DAY) for (const x of dayItems(nyDate(t))) seen.add(x.id);
+  for (let t = now(), i = 0; i < 5; i++, t -= DAY) for (const x of dayItems(nyDate(t))) seen.add(x.id);
 
   function ingest(raw, src, { quiet = false } = {}) {
     const t = Math.min(raw.t || now(), now());
@@ -136,12 +138,12 @@ export function createNewsHandler(dataDir, { log = () => {}, vault = null, fetch
     const text = `${raw.title} ${raw.summary || ''}`.slice(0, 600);
     const c = raw.c || classify(text, { src });
     const item = {
-      id, t, src, title: raw.title, summary: raw.summary || '', link: raw.link || '',
+      id, t, seen: now(), ...(raw.t ? {} : { noTime: true }), src, title: raw.title, summary: raw.summary || '', link: raw.link || '',
       cats: c.cats, story: c.story, storyTitle: c.storyTitle, driver: c.driver, importance: c.importance, ccy: c.ccy, filler: !!c.filler,
       impacts: impactsFor(c, Object.keys(NEWS_MARKETS)), data: raw.data || null, by: 'rules',
     };
     // the same line from another feed (or a repeat) folds under the first one
-    const dup = recent(3 * HOUR).find((x) => !x.repeatOf && x.id !== id && Math.abs(x.t - t) < 3 * HOUR && similarity(x.title, item.title) >= 0.75);
+    const dup = recent(24 * HOUR + Math.max(0, now() - t)).filter((x) => !x.repeatOf && x.id !== id && sameNews(x, item)).pop(); // the earliest of them
     if (dup) item.repeatOf = dup.id;
     const d = nyDate(t);
     dayItems(d).push(item);
@@ -227,6 +229,7 @@ export function createNewsHandler(dataDir, { log = () => {}, vault = null, fetch
   }
   const yCache = new Map();
   async function yahoo(sym, interval, range) {
+    if (process.env.RFX_EDITION === 'community') throw new Error('Delayed quotes unavailable in this edition.');
     const k = `${sym}|${interval}|${range}`, c = yCache.get(k);
     if (c && now() - c.at < 60e3) return c.rows;
     const j = await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?interval=${interval}&range=${range}`, { json: true });
@@ -404,6 +407,7 @@ export function createNewsHandler(dataDir, { log = () => {}, vault = null, fetch
         for (const r of Array.isArray(out) ? out : []) {
           const x = items[(r.i || 0) - 1];
           if (!x) continue;
+          x.rules ||= { driver: x.driver, importance: x.importance, storyTitle: x.storyTitle }; // what the built-in rules made of it
           if (r.driver === null || DRIVERS[r.driver]) x.driver = r.driver || null;
           if ([1, 2, 3].includes(r.importance)) x.importance = r.importance;
           if (typeof r.story === 'string' && r.story.length < 40) x.storyTitle = r.story;
@@ -435,14 +439,15 @@ export function createNewsHandler(dataDir, { log = () => {}, vault = null, fetch
   }
 
   // ---------- views ----------
-  function stories(hours = 24) {
-    const list = recent(hours * HOUR).filter((x) => !x.repeatOf && x.story !== 'other');
+  function stories(hours = 24, at = null) {
+    const end = at || now();
+    const list = recent(hours * HOUR, at).filter((x) => !x.repeatOf && x.story !== 'other');
     const by = new Map();
     for (const x of list) {
       const s = by.get(x.story) || { key: x.story, title: x.storyTitle, n: 0, first: x.t, last: x.t, top: null, drivers: {} };
       s.n++; s.first = Math.min(s.first, x.t); s.last = Math.max(s.last, x.t);
       if (!s.top || x.importance > s.top.importance || (x.importance === s.top.importance && x.t > s.top.t)) s.top = x;
-      if (x.driver) s.drivers[x.driver] = (s.drivers[x.driver] || 0) + x.importance * Math.exp(-(now() - x.t) / (6 * HOUR));
+      if (x.driver) s.drivers[x.driver] = (s.drivers[x.driver] || 0) + x.importance * Math.exp(-(end - x.t) / (6 * HOUR));
       by.set(x.story, s);
     }
     return [...by.values()].map((s) => {
@@ -450,8 +455,12 @@ export function createNewsHandler(dataDir, { log = () => {}, vault = null, fetch
       return { key: s.key, title: s.title, n: s.n, first: s.first, last: s.last, driver, tone: driver ? DRIVERS[driver].label : null, top: s.top && { id: s.top.id, title: s.top.title, t: s.top.t } };
     }).sort((a, b) => b.last - a.last);
   }
-  function flow(hours = 24) {
-    const list = recent(Math.min(72, hours) * HOUR).slice(0, 600);
+  function flow(hours = 24, at = null) {
+    let list = recent(Math.min(72, hours) * HOUR, at).slice(0, 600);
+    // looking back: a copy, without the moves and AI readings that came later
+    if (at) list = list.map((x) => ({ ...x, move: x.t + 15 * MIN <= at ? x.move : undefined }));
+    const ids = new Set(list.map((x) => x.id));
+    if (at) for (const x of list) if (x.repeatOf && !ids.has(x.repeatOf)) delete x.repeatOf; // its first copy hadn’t arrived yet
     // routine lines right after a key line in the same story fold under it
     const keys = list.filter((x) => x.importance >= 2 && !x.repeatOf);
     for (const x of list) {
@@ -466,8 +475,9 @@ export function createNewsHandler(dataDir, { log = () => {}, vault = null, fetch
       const prev = list.find((y) => y.story === x.story && y.driver === OPPOSITE[x.driver] && y.t < x.t && x.t - y.t < 12 * HOUR && !y.repeatOf);
       if (prev) x.opposite = { id: prev.id, t: prev.t };
     }
-    return { items: list, stories: stories(hours), markets: followed(), traded: followCache?.traded || [] };
+    return { items: list, stories: stories(hours, at), markets: followed(), traded: followCache?.traded || [], ...(at ? { at, from: firstDay() } : {}) };
   }
+  const firstDay = () => { try { return fs.readdirSync(path.join(dir, 'items')).sort()[0]?.slice(0, 10) || null; } catch { return null; } };
   function similar(id, market) {
     const x = byId(id);
     if (!x) return { items: [] };
@@ -612,7 +622,7 @@ export function createNewsHandler(dataDir, { log = () => {}, vault = null, fetch
         saveCfg();
         return send(res, 200, configView());
       }
-      if (req.method === 'GET' && route === '/flow') return send(res, 200, flow(Number(q('hours')) || 24));
+      if (req.method === 'GET' && route === '/flow') { const at = Number(q('at')); return send(res, 200, flow(Number(q('hours')) || 24, at > 0 && at < now() ? at : null)); }
       if (req.method === 'GET' && route === '/similar') return send(res, 200, similar(q('id'), q('market') || followed()[0]));
       if (req.method === 'GET' && route === '/heatmap') return send(res, 200, await heatmap(String(q('market') || '').toUpperCase()));
       if (req.method === 'GET' && route === '/agents') return send(res, 200, { agents: agentsList(), markets: followed(), ai: !!cfg.ai?.on && !!aiCfg() });

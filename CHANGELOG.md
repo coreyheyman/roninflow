@@ -2,11 +2,34 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
-## Unreleased
-- **Prop firm deals (optional):** discount codes from the developer's affiliate partners, clearly marked as affiliate codes that earn a commission and support RoninFlow.
+## 2.5.0
+Everything RoninFlowX's built-in journal gained since 2.4.1, now in RoninFlow too.
+
+**Macro and news**
+- **COT report:** follows the CFTC's move to twice a week on December 16, 2026. Changes always compare with about a week earlier, each report shows the day it was published, and contract expiries are marked so they aren't mistaken for new bets.
+- **Economic calendar:** keeps the forecast and previous figure as they stood before each release, and shows later revisions beside them. Opening a release lists your trades around it.
+- **Daily Check:** can be read as of an earlier day using only what had been released by then. Save a read with a note and reopen it later. A missing figure is left out and named.
+- **News Flow:** looks back to any moment in the last 90 days, shows when a line reached you late, and names the other feeds that carried it. **Fixed:** separate releases and posts were sometimes hidden as repeats, and some lines were saved twice.
+- **Correlation:** each pair uses its own shared days, with a likely range, separate stretches and nervous against calm days.
+- **Comparator and G10:** save your own baskets, subtract one series from another, compare two countries' rates beside their currency, and save figures as a spreadsheet. Every series says its units, adjustment, release delay and whether it gets revised.
+- **Fixed:** Bank Reserve Balances were shown a thousand times too large.
+
+**Journal**
+- Trades keep a record: what happened to the orders, what ended the trade, news and releases around it, your plan with when it was written, and decisions along the way.
+- Rules are checked per trade against the strategy as it stood at the entry. Setups you skipped can be logged.
+- Finished reviews keep their numbers and explain later changes. Commitments can have a measured target.
+- Paid payouts no longer count as trading losses or drawdown.
+- Shared copies really leave out amounts, covered-up originals, photo locations and account numbers.
+- Any past import can be undone, and fills with a missing opening can be found and completed.
+- Backtests, optimizer and tick replay: matched-print fills, reserved test periods, save points, and reasons for skipped signals.
+
+**Accounts**
+- **Prop firm deals (optional):** discount codes from the developer's affiliate partners (FXIFY Futures and FundedNext Futures so far), clearly marked as affiliate codes that earn a commission and support RoninFlow.
   - They appear on Accounts → Prop firm deals, and as one line under the new optional "Prop firm" field when you add an account.
   - Turn them off completely in Settings → General → Prop firm deals. Never shown in a shared journal.
   - Plain links only: nothing is tracked or sent anywhere.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall in ATAS or NinjaTrader.
 
 ## 2.4.1
 - **Fixed:** the trade table now remembers which columns you show or hide. They reset to the defaults every time the page opened. Columns added in later updates still start at their default.

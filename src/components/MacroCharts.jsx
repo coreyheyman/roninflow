@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useSize } from './ui';
 import { MONTHS } from '../lib/stats';
-import { fmtTick, fmtValue } from '../lib/fredSeries';
+import { fmtTick, fmtValue, commonStart, valueAt } from '../lib/fredSeries';
 
 export const PALETTE = ['var(--primary)', '#e8a33d', '#3fb68b', '#e5484d', '#a78bfa', '#38bdf8', '#f472b6', '#facc15'];
 const fmtDay = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${MONTHS[m - 1]} ${dd}, ${y}`; };
@@ -35,14 +35,15 @@ export function LineChart({ lines, mode = 'raw', height = 300, refLines = [], du
   const [ref, { w }] = useSize();
   const [hover, setHover] = useState(null);
   const padL = 58, padR = dual ? 58 : 14, padT = 12, padB = 26;
-  const prepared = useMemo(() => lines.filter((l) => l.obs?.length > 1).map((l) => {
+  const prepared = useMemo(() => { const usable = lines.filter((l) => l.obs?.length > 1), start = commonStart(usable.map((l) => l.obs)); return usable.map((l) => {
     const vals = l.obs.map((r) => r[1]);
     let f = (v) => v;
-    if (mode === 'index') { const b = vals.find((v) => v !== 0) || 1; f = (v) => (v / b) * 100; }
+    // every line is 100 on the same day
+    if (mode === 'index') { const b = valueAt(l.obs, start) || vals.find((v) => v !== 0) || 1; f = (v) => (v / b) * 100; }
     if (mode === 'z') f = z(vals);
     if (mode === 'minmax') { const lo = Math.min(...vals), hi = Math.max(...vals); f = (v) => (hi > lo ? ((v - lo) / (hi - lo)) * 100 : 50); }
     return { ...l, pts: l.obs.map(([d, v]) => [Date.parse(`${d}T00:00:00Z`), f(v), v, d]) };
-  }), [lines, mode]);
+  }); }, [lines, mode]);
   if (!prepared.length) return <div ref={ref} className="m-chart empty" style={{ height }}><span className="muted">No data in this range yet.</span></div>;
   const t0 = Math.min(...prepared.map((l) => l.pts[0][0])), t1 = Math.max(...prepared.map((l) => l.pts[l.pts.length - 1][0]));
   const twoAxes = dual && mode === 'raw' && prepared.length === 2;
@@ -66,9 +67,9 @@ export function LineChart({ lines, mode = 'raw', height = 300, refLines = [], du
   const xl = Array.from({ length: nX + 1 }, (_, i) => t0 + (i / nX) * (t1 - t0)).map((t) => { const d = new Date(t); return { t, s: spanDays > 1400 ? String(d.getUTCFullYear()) : `${MONTHS[d.getUTCMonth()]}${spanDays > 200 ? ` ’${String(d.getUTCFullYear()).slice(2)}` : ` ${d.getUTCDate()}`}` }; });
   const xls = xl.filter((x, i) => i === 0 || x.s !== xl[i - 1].s);
   const hoverT = hover != null ? t0 + ((hover - padL) / W) * (t1 - t0) : null;
-  const near = (l) => { if (hoverT == null) return null; let best = l.pts[0]; for (const p of l.pts) { if (Math.abs(p[0] - hoverT) < Math.abs(best[0] - hoverT)) best = p; } return best; };
+  const near = (l) => { if (hoverT == null) return null; let best = null; for (const p of l.pts) { if (p[0] <= hoverT + 43200000) best = p; else break; } return best; }; // the latest figure on that day, never a later one
   const hv = prepared.map((l) => ({ l, p: near(l) }));
-  const hvDate = hv[0]?.p?.[3];
+  const hvDate = hv.map((x) => x.p?.[3]).filter(Boolean).sort().pop();
   return (
     <div ref={ref} className="m-chart" onMouseLeave={() => setHover(null)}>
       {w > 0 && (
@@ -88,7 +89,7 @@ export function LineChart({ lines, mode = 'raw', height = 300, refLines = [], du
         {prepared.map((l) => {
           const p = hover != null ? hv.find((x) => x.l.id === l.id)?.p : l.pts[l.pts.length - 1];
           return (
-            <span key={l.id}><i style={{ background: l.color }} />{l.label} <b>{fmtValue(l.def, p?.[2])}</b>{mode !== 'raw' && <small className="muted"> {mode === 'z' ? `${p?.[1]?.toFixed(2)}σ` : p?.[1]?.toFixed(1)}</small>}</span>
+            <span key={l.id}><i style={{ background: l.color }} />{l.label} <b>{fmtValue(l.def, p?.[2])}</b>{p && hvDate && p[3] !== hvDate && <small className="muted"> ({fmtDay(p[3])})</small>}{mode !== 'raw' && <small className="muted"> {mode === 'z' ? `${p?.[1]?.toFixed(2)}σ` : p?.[1]?.toFixed(1)}</small>}</span>
           );
         })}
       </div>

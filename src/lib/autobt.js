@@ -181,9 +181,17 @@ export function makeEngine() {
     const make = new Function('params', `"use strict";\n${src}\n;return typeof onBar === 'function' ? onBar : null;`);
     const fn = make(P);
     if (!fn) throw new Error('Define a function called onBar(bar, i, ctx).');
-    const ser = (k, n, m) => series(d, f, { k, n, m }, P);
+    // Keep cached references usable without exposing future values, backing
+    // buffers or mutable arrays shared with later optimization runs.
+    let through = -1;
+    const visible = new Map();
+    const history = src => {
+      if (!visible.has(src)) visible.set(src, Array.from(src.slice(0, through + 1)));
+      return visible.get(src);
+    };
+    const ser = (k, n, m) => history(series(d, f, { k, n, m }, P));
     const ctx = {
-      params: P, open: f.o, high: f.h, low: f.l, close: f.c, volume: f.v, time: f.cl, n: f.n,
+      params: P, open: history(f.o), high: history(f.h), low: history(f.l), close: history(f.c), volume: history(f.v), time: history(f.cl), n: 0,
       ema: (n) => ser('ema', n), sma: (n) => ser('sma', n), rsi: (n) => ser('rsi', n), atr: (n) => ser('atr', n),
       bbUpper: (n, m = 2) => ser('bbu', n, m), bbLower: (n, m = 2) => ser('bbl', n, m), vwap: () => ser('vwap'),
       orHigh: (mins) => ser('orHigh', mins), orLow: (mins) => ser('orLow', mins), pdHigh: () => ser('pdHigh'), pdLow: () => ser('pdLow'), pdClose: () => ser('pdClose'),
@@ -192,7 +200,13 @@ export function makeEngine() {
       crossBelow: (a, b, i) => a[i - 1] >= (typeof b === 'number' ? b : b[i - 1]) && a[i] < (typeof b === 'number' ? b : b[i]),
       position: 0, barsInTrade: 0, tradesToday: 0, entryPrice: NaN,
     };
-    return { fn, ctx };
+    return { fn, ctx, advance(i) {
+      for (const [src, values] of visible) {
+        for (let k = through + 1; k <= i; k++) values[k] = src[k];
+      }
+      through = i;
+      ctx.n = i + 1;
+    } };
   }
 
   // ------------------------------------------------------------------------------------------- the run
@@ -236,27 +250,56 @@ export function makeEngine() {
     if (spec.mode === 'code' && !opts.random) code = compileCode(spec.code || '', d, f, P);
     else if (!opts.random) { longSig = compileConds(d, f, spec.long, P); shortSig = compileConds(d, f, spec.short, P); exitSig = anyOf(d, f, spec.exitWhen, P); }
     else exitSig = spec.mode === 'code' ? () => false : anyOf(d, f, spec.exitWhen, P);
-    const atrN = num(spec.stop?.type === 'atr' ? spec.stop.n : spec.target?.type === 'atr' ? spec.target.n : trail?.type === 'atr' ? trail.n : 14, 14) || 14;
-    const atrS = [spec.stop?.type, spec.target?.type, trail?.type].includes('atr') ? series(d, f, { k: 'atr', n: atrN }, P) : null;
+    const atrFor = leg => leg?.type === 'atr' ? series(d, f, { k: 'atr', n: leg.n }, P) : null;
+    const stopAtr = atrFor(spec.stop), targetAtr = atrFor(spec.target), trailAtr = atrFor(trail);
     const R = opts.random ? rng(opts.random.seed) : null;
     const inWindow = (m) => (eFrom == null || (eFrom <= (eTo ?? 1440) ? m >= eFrom : m >= eFrom || m < (eTo ?? 0))) && (eTo == null || (eFrom != null && eFrom > eTo ? true : m < eTo));
-    const pastFlat = (m) => flat != null && m >= flat && (eFrom == null || flat > eFrom);
+    // Overnight schedules reopen at the evening entry time.
+    const pastFlat = (m) => flat != null && m >= flat && (eFrom == null || flat > eFrom || m < eFrom);
     const trades = [];
+    // Why a signal didn't become a trade. Kept only for a report, never in sweeps or random runs.
+    const skips = opts.capture ? { total: 0, counts: {}, list: [] } : null;
+    const skip = (t, dir, why) => {
+      if (!skips) return;
+      skips.total += 1; skips.counts[why] = (skips.counts[why] || 0) + 1;
+      skips.list.push({ t, d: dir, r: why });
+      if (skips.list.length > 600) skips.list.shift();
+    };
+    let refused = '';
     let pos = null, order = null, pendOut = null, today = null, nToday = 0, codeErr = null, eligible = 0, entries = 0, placed = 0, barsIn = 0, barsAll = 0;
     const close = (j, price, why, t) => {
       const pnl = ((price - pos.ep) * pos.dir * pv - fee) * pos.q;
-      trades.push({ e: pos.t, x: t ?? d.t[j] + 30, d: pos.dir, ep: pos.ep, xp: price, q: pos.q, pnl: Math.round(pnl * 100) / 100, fee: fee * pos.q, r: why, bars: pos.bars, day: d.tday[j], mae: Math.round(pos.mae * pv * pos.q * 100) / 100, mfe: Math.round(pos.mfe * pv * pos.q * 100) / 100, sl0: pos.sl0 });
+      pos.mae = Math.min(pos.mae, (price - pos.ep) * pos.dir);
+      pos.mfe = Math.max(pos.mfe, (price - pos.ep) * pos.dir);
+      trades.push({ ...(pos.replay ? {replay: pos.replay} : {}), e: pos.t, x: t ?? d.t[j] + 30, d: pos.dir, ep: pos.ep, xp: price, q: pos.q, pnl: Math.round(pnl * 100) / 100, fee: fee * pos.q, r: why, bars: pos.bars, day: d.tday[j], mae: Math.round(pos.mae * pv * pos.q * 100) / 100, mfe: Math.round(pos.mfe * pv * pos.q * 100) / 100, sl0: pos.sl0, ambiguous: pos.ambiguous || 0, alternatePnl: pos.alternatePnl });
       pos = null;
     };
     const dist = (x, sl, a) => { if (!x || x.type === 'none') return null; if (x.type === 'ticks') return num(x.v) * tick; if (x.type === 'points') return num(x.v); if (x.type === 'atr') return num(x.v) * a; if (x.type === 'r') return sl != null ? num(x.v) * sl : null; return null; };
     const open = (j, dir, ref, fillPx, ord) => {
-      const a = atrS ? atrS[ord.frame] : NaN;
-      const sl = ord.stop != null ? Math.abs(ref - ord.stop) : dist(spec.stop, null, a);
-      const tp = ord.target != null ? Math.abs(ord.target - ref) : dist(spec.target, sl, a);
+      const a = trailAtr?.[ord.frame];
+      const sl = ord.stop != null ? (ref - ord.stop) * dir : dist(spec.stop, null, stopAtr?.[ord.frame]);
+      const tp = ord.target != null ? (ord.target - ref) * dir : dist(spec.target, sl, targetAtr?.[ord.frame]);
+      // Skip incomplete warmups and orders that gapped beyond an absolute bracket.
+      if ((sl != null && (!Number.isFinite(sl) || sl <= 0)) ||
+          (tp != null && (!Number.isFinite(tp) || tp <= 0)) ||
+          (trailAtr && !Number.isFinite(a))) { refused = sl != null && Number.isFinite(sl) && sl <= 0 || tp != null && Number.isFinite(tp) && tp <= 0 ? 'Price had already passed the stop or target' : 'ATR was not ready yet'; return false; }
       let q = qty0;
-      if (spec.sizing?.type === 'risk' && sl) q = Math.max(0, Math.min(num(spec.sizing.max, 100) || 100, Math.floor(num(spec.sizing.risk, 0) / (sl * pv + fee))));
-      if (q < 1) return false; // the stop is too wide for the risk allowed: no trade
-      pos = { dir, ep: fillPx, ref, q, t: d.t[j], bars: 0, stop: sl ? ref - dir * sl : null, target: tp ? ref + dir * tp : null, sl0: sl, atr: a, mae: 0, mfe: 0, hi: ref, lo: ref, intrabar: ord.type !== 'market' };
+      if (spec.sizing?.type === 'risk') {
+        // The stop is anchored to ref. Market and stop entries pay entry slip,
+        // limits do not. All stop exits pay slip. Gaps can still exceed this plan.
+        if (!(sl > 0) || !Number.isFinite(sl) || !(pv > 0) || !(tick > 0) || slip < 0 || fee < 0) { refused = 'No stop to size the risk from'; return false; }
+        const planned = (sl + (fillPx - ref) * dir + slip) * pv + fee;
+        if (!(planned > 0) || !Number.isFinite(planned)) { refused = 'No stop to size the risk from'; return false; }
+        q = Math.min(Math.floor(num(spec.sizing.max ?? 100)), Math.floor(num(spec.sizing.risk) / planned));
+      }
+      if (q < 1) { refused = 'One contract risks more than allowed'; return false; } // the stop is too wide for the risk allowed: no trade
+      pos = { dir, ep: fillPx, ref, q, t: d.t[j], bars: 0, stop: sl ? ref - dir * sl : null, target: tp ? ref + dir * tp : null, sl0: sl, atr: a, mae: 0, mfe: 0, hi: ref, lo: ref, intrabar: ref !== d.o[j] ? ord.type : null };
+      if (opts.capture) pos.replay = {
+        start: ord.start, type: ord.type, price: ord.price, tick, pv, slip,
+        stop: pos.stop, target: pos.target, expire: Math.ceil(expire), ref,
+        trail: trail ? (trail.type === 'atr' ? num(trail.v) * (a || 0) : num(trail.v) * tick) || null : null,
+        be: be && sl ? { at: be.type === 'r' ? num(be.v) * sl : num(be.v) * tick, to: ref + dir * num(be.plus, 0) * tick } : null,
+      };
       nToday += 1; entries += 1;
       return true;
     };
@@ -269,40 +312,76 @@ export function makeEngine() {
       lastJ = j;
       barsAll += 1;
       const day = d.tday[j];
-      if (day !== today) { today = day; nToday = 0; if (order) order = null; }
+      if (day !== today) { today = day; nToday = 0; if (order) { skip(d.t[j], order.dir, 'Order not filled by the end of the session'); order = null; } }
       const lastOfDay = j + 1 >= d.t.length || d.tday[j + 1] !== day;
       const O = d.o[j], H = d.h[j], L = d.l[j], C = d.c[j];
       // 1. orders from the bar that just closed: exits and market entries fill at this bar's open
       if (pendOut && pos) close(j, O - pos.dir * slip, pendOut, d.t[j]);
       pendOut = null;
-      if (order && !pos && pastFlat(d.lmin[j])) order = null;
+      if (order && !pos && (pastFlat(d.lmin[j]) || !inWindow(d.lmin[j]) || (maxDay && nToday >= maxDay))) { skip(d.t[j], order.dir, maxDay && nToday >= maxDay ? 'Daily trade limit reached' : 'Order not filled inside your trading hours'); order = null; }
       if (order && !pos) {
         const { dir, type, price } = order;
         let ref = null, px = null;
         if (type === 'market') { ref = O; px = O + dir * slip; }
         else if (type === 'stop') { if (dir > 0 ? O >= price : O <= price) { ref = O; px = O + dir * slip; } else if (dir > 0 ? H >= price : L <= price) { ref = price; px = price + dir * slip; } }
         else if (type === 'limit') { if (dir > 0 ? O <= price : O >= price) { ref = O; px = O; } else if (dir > 0 ? L <= price : H >= price) { ref = price; px = price; } }
-        if (ref != null) { open(j, dir, ref, px, order); order = null; }
-        else if (type === 'market' || --order.left <= 0) order = null;
+        if (ref != null) { if (!open(j, dir, ref, px, order)) skip(d.t[j], dir, refused); order = null; }
+        else if (type === 'market' || --order.left <= 0) { skip(d.t[j], dir, 'Price never reached the entry in time'); order = null; }
       }
       // 2. the bar itself: flat time, stop / target, then trailing and break-even, end of day
       if (pos && pastFlat(d.lmin[j]) && pos.t < d.t[j]) close(j, O - pos.dir * slip, 'time', d.t[j]);
       if (pos) {
+        barsIn += 1;
         const { dir, stop, target } = pos;
         const fresh = pos.t === d.t[j];
-        const hitS = stop != null && (dir > 0 ? L <= stop : H >= stop);
-        const hitT = target != null && (dir > 0 ? H >= target : L <= target) && !(fresh && pos.intrabar && !ohlcPath);
-        let first = hitS ? 'stop' : hitT ? 'target' : null;
-        if (hitS && hitT && ohlcPath) { const highFirst = Math.abs(H - O) < Math.abs(O - L); first = (dir > 0) === highFirst ? 'target' : 'stop'; }
-        // excursions (for MAE / MFE) up to the exit
-        const adverse = first === 'stop' ? stop : dir > 0 ? L : H;
-        const favour = first === 'target' ? target : dir > 0 ? H : L;
-        pos.mae = Math.min(pos.mae, (adverse - pos.ep) * dir);
-        pos.mfe = Math.max(pos.mfe, (favour - pos.ep) * dir);
-        if (first === 'stop') close(j, (fresh ? stop : dir > 0 ? Math.min(O, stop) : Math.max(O, stop)) - dir * slip, pos.trailed ? 'trail' : 'stop');
-        else if (first === 'target') close(j, fresh ? target : dir > 0 ? Math.max(O, target) : Math.min(O, target), 'target');
+        // The open is known. Only the sequence of later extremes is uncertain.
+        const gapStop = !fresh && stop != null && (O - stop) * dir <= 0;
+        const gapTarget = !fresh && target != null && (O - target) * dir >= 0;
+        const entry = fresh && pos.intrabar;
+        const startPx = entry ? pos.ref : O;
+        const visit = px => {
+          pos.mae = Math.min(pos.mae, (px - pos.ep) * dir);
+          pos.mfe = Math.max(pos.mfe, (px - pos.ep) * dir);
+          pos.hi = Math.max(pos.hi, px);
+          pos.lo = Math.min(pos.lo, px);
+        };
+        visit(startPx);
+        let first = gapStop ? 'stop' : gapTarget ? 'target' : null;
+        if (!first) {
+          const adverse = dir > 0 ? L : H, favourable = dir > 0 ? H : L;
+          const hitS = stop != null && (adverse - stop) * dir <= 0;
+          const hitT = target != null && (favourable - target) * dir >= 0;
+          // An intrabar limit is reached on the adverse leg, a stop entry
+          // on the favourable leg. The other extreme may precede the fill.
+          const uncertainEntry = entry === 'limit' ? hitT && (C - target) * dir < 0 :
+            entry === 'stop' && hitS && (C - stop) * dir > 0;
+          if ((hitS && hitT) || uncertainEntry) pos.ambiguous = (pos.ambiguous || 0) + 1;
+          const favourableFirst = (dir > 0) === (Math.abs(H - O) < Math.abs(O - L));
+          let path;
+          if (ohlcPath) {
+            path = favourableFirst ? [favourable, adverse, C] : [adverse, favourable, C];
+            if (entry && favourableFirst !== (entry === 'stop')) path.shift();
+          } else if (entry === 'limit') {
+            path = [adverse, C]; // no credit for a high/low that could predate the fill
+          } else if (entry === 'stop' && !hitS) {
+            path = [favourable, C];
+          } else {
+            path = [adverse, favourable, C];
+          }
+          for (const px of path) {
+            if (stop != null && (px - stop) * dir <= 0) { first = 'stop'; break; }
+            if (target != null && (px - target) * dir >= 0) { first = 'target'; break; }
+            visit(px);
+          }
+          // Only reprice exits that leave the following bar's position unchanged.
+          if (hitS && hitT) {
+            const alt = first === 'stop' ? target : stop - dir * slip;
+            pos.alternatePnl = Math.round(((alt - pos.ep) * dir * pv - fee) * pos.q * 100) / 100;
+          }
+        }
+        if (first === 'stop') close(j, (gapStop ? O : stop) - dir * slip, pos.trailed ? 'trail' : 'stop', gapStop ? d.t[j] : undefined);
+        else if (first === 'target') close(j, gapTarget ? O : target, 'target', gapTarget ? d.t[j] : undefined);
         else {
-          pos.hi = Math.max(pos.hi, H); pos.lo = Math.min(pos.lo, L);
           if (be && pos.sl0) {
             const trig = be.type === 'r' ? num(be.v) * pos.sl0 : num(be.v) * tick;
             const run = dir > 0 ? pos.hi - pos.ref : pos.ref - pos.lo;
@@ -318,28 +397,40 @@ export function makeEngine() {
           }
         }
       }
-      if (pos) barsIn += 1;
-      if (pos && lastOfDay && spec.flatEod !== false) { pos.mae = Math.min(pos.mae, ((pos.dir > 0 ? L : H) - pos.ep) * pos.dir); close(j, C - pos.dir * slip, 'eod', d.t[j] + 59); }
+      if (pos && lastOfDay && spec.flatEod !== false) { close(j, C - pos.dir * slip, 'eod', d.t[j] + 59); }
       // 3. a frame closed on this bar: read the signals (they act from the next bar)
       const i = fi[j];
-      if (i < 0 || lastOfDay) continue;
+      if (i < 0) continue;
+      // A rule that fires when nothing may be opened leaves its reason behind.
+      const missed = (dir) => {
+        const m = f.cl[i];
+        skip(d.t[j] + 60, dir, !sideOk(dir) ? (dir > 0 ? 'Long trades are off' : 'Short trades are off')
+          : pos ? 'Already in a trade' : order ? 'An entry order was already waiting'
+            : lastOfDay ? 'Last bar of the session' : !days.has(d.wday[j]) ? 'Weekday is off' : !inWindow(m) || pastFlat(m) ? 'Outside your trading hours' : 'Daily trade limit reached');
+      };
+      const blocked = !!skips && !code && !R && (pos || order || lastOfDay || !days.has(d.wday[j]) || !inWindow(f.cl[i]) || (maxDay && nToday >= maxDay) || pastFlat(f.cl[i]));
+      if (blocked && !(pos && spec.reverse)) { if (longSig(i)) missed(1); else if (shortSig(i)) missed(-1); }
+      if (lastOfDay) continue;
       if (pos) pos.bars += 1;
       const m = f.cl[i];
       const canEnter = !pos && !order && days.has(d.wday[j]) && inWindow(m) && (!maxDay || nToday < maxDay) && !pastFlat(m);
       const place = (dir, br) => {
         const price = entryType === 'stop' ? (dir > 0 ? f.h[i] + entryOff : f.l[i] - entryOff) : entryType === 'limit' ? f.c[i] - dir * entryOff : null;
-        order = { dir, type: entryType, price, left: expire, frame: i, stop: br?.stop ?? null, target: br?.target ?? null };
+        order = { start: j + 1, dir, type: entryType, price, left: expire, frame: i, stop: br?.stop ?? null, target: br?.target ?? null };
         placed += 1;
       };
       if (code) {
+        code.advance(i);
         const c = code.ctx;
         c.position = pos ? pos.dir : 0; c.barsInTrade = pos ? pos.bars : 0; c.tradesToday = nToday; c.entryPrice = pos ? pos.ep : NaN;
         if (canEnter) eligible += 1;
         let out = null;
         try { out = code.fn({ open: f.o[i], high: f.h[i], low: f.l[i], close: f.c[i], volume: f.v[i], time: m, t: f.t[i] }, i, c); } catch (e) { if (!codeErr) codeErr = `bar ${i}: ${e.message}`; }
         const act = typeof out === 'string' ? out : out?.action;
+        if (pos && maxBars && pos.bars >= maxBars) { pendOut = 'bars'; continue; }
         if (pos && (act === 'exit' || (act === 'buy' && pos.dir < 0) || (act === 'sell' && pos.dir > 0))) pendOut = 'signal';
-        if ((act === 'buy' || act === 'sell') && sideOk(act === 'buy' ? 1 : -1) && (canEnter || (pos && spec.reverse && pendOut))) {
+        if ((act === 'buy' || act === 'sell') && !(sideOk(act === 'buy' ? 1 : -1) && (canEnter || (pos && spec.reverse && pendOut)))) { if (!(pos && pendOut)) missed(act === 'buy' ? 1 : -1); }
+        else if (act === 'buy' || act === 'sell') {
           place(act === 'buy' ? 1 : -1, typeof out === 'object' ? { stop: Number.isFinite(out.stop) ? out.stop : null, target: Number.isFinite(out.target) ? out.target : null } : null);
         }
         continue;
@@ -354,10 +445,11 @@ export function makeEngine() {
       if (R) { if (R() < opts.random.p) { const dir = R() < opts.random.longShare ? 1 : -1; if (sideOk(dir)) place(dir); } continue; }
       if (sideOk(1) && longSig(i)) place(1);
       else if (sideOk(-1) && shortSig(i)) place(-1);
+      else if (skips) { if (!sideOk(1) && longSig(i)) missed(1); else if (!sideOk(-1) && shortSig(i)) missed(-1); }
     }
     if (pos) close(lastJ, d.c[lastJ] - pos.dir * slip, 'end', d.t[lastJ] + 59);
-    const bh = lastJ > start ? Math.round((d.c[lastJ] - d.o[start]) * pv * qty0 * 100) / 100 : 0;
-    return { trades, error: codeErr, eligible, entries, placed, exposure: barsAll ? barsIn / barsAll : 0, buyHold: bh, span: lastJ > start ? (d.t[lastJ] - d.t[start]) / 86400 : 0 };
+    const bh = barsAll ? Math.round((d.c[lastJ] - d.o[start]) * pv * 100) / 100 : 0;
+    return { trades, ...(skips ? { skips } : {}), estimatedPath: ohlcPath, error: codeErr, eligible, entries, placed, exposure: barsAll ? barsIn / barsAll : 0, buyHold: bh, span: lastJ > start ? (d.t[lastJ] - d.t[start]) / 86400 : 0 };
   }
 
   // ------------------------------------------------------------------------------------------- statistics
@@ -368,9 +460,15 @@ export function makeEngine() {
     let net = 0, gp = 0, gl = 0, w = 0, l = 0, even = 0, fees = 0, peak = 0, eq = 0, dd = 0, ddIntra = 0, runUp = 0, trough = 0, runUpIntra = 0;
     let streakL = 0, streakW = 0, maxL = 0, maxW = 0, largestWin = 0, largestLoss = 0, barsW = 0, barsL = 0, barsAll = 0, mae = 0, mfe = 0;
     let ddStart = null, longestDD = 0, inDD = false;
+    let ambiguousBars = 0, ambiguousTrades = 0, dualHits = 0, netLow = 0, netHigh = 0;
     const byDay = new Map();
     const side = { long: { n: 0, net: 0, w: 0 }, short: { n: 0, net: 0, w: 0 } };
     for (const t of trades) {
+      ambiguousBars += t.ambiguous || 0;
+      if (t.ambiguous) ambiguousTrades++;
+      if (t.alternatePnl != null) dualHits++;
+      netLow += Math.min(t.pnl, t.alternatePnl ?? t.pnl);
+      netHigh += Math.max(t.pnl, t.alternatePnl ?? t.pnl);
       if (t.mae != null) ddIntra = Math.max(ddIntra, peak - (eq + Math.min(0, t.mae)));
       if (t.mfe != null) runUpIntra = Math.max(runUpIntra, eq + Math.max(0, t.mfe) - trough);
       net += t.pnl; eq += t.pnl; fees += t.fee || 0; barsAll += t.bars || 0; mae += t.mae || 0; mfe += t.mfe || 0;
@@ -411,6 +509,8 @@ export function makeEngine() {
       avgMae: n ? mae / n : 0, avgMfe: n ? mfe / n : 0, tstat, pLuck: n > 1 ? 1 - normCdf(tstat) : 1,
       long: { trades: side.long.n, net: r2(side.long.net), winRate: side.long.n ? (side.long.w / side.long.n) * 100 : 0 },
       short: { trades: side.short.n, net: r2(side.short.net), winRate: side.short.n ? (side.short.w / side.short.n) * 100 : 0 },
+      ambiguousBars, ambiguousTrades, dualHits, netLow: r2(netLow), netHigh: r2(netHigh),
+      estimatedPath: extra.estimatedPath == null ? null : Number(extra.estimatedPath),
       exposure: extra.exposure ?? null, buyHold: extra.buyHold ?? null,
     };
   }
@@ -425,40 +525,79 @@ export function makeEngine() {
   function sweep(d, spec, base, grid, range, { metric = 'net', minTrades = 30, onProgress } = {}) {
     const dims = grid.map((g) => g.values.length);
     const total = dims.reduce((a, b) => a * b, 1);
+    if (!Number.isSafeInteger(total) || !total || total > 2000 || grid.length > 24 ||
+        new Set(grid.map(g => g.name)).size !== grid.length) throw Error('Choose distinct parameter names and 1–2,000 combinations.');
+    if (!Number.isInteger(minTrades) || minTrades < 1) throw Error('Minimum trades must be a positive integer.');
     const cells = new Array(total);
     const idxOf = (k) => { const out = []; for (let i = dims.length - 1; i >= 0; i--) { out[i] = k % dims[i]; k = Math.floor(k / dims[i]); } return out; };
     const keyOf = (ix) => ix.reduce((a, v, i) => a * dims[i] + v, 0);
     const M = METRIC[metric] || METRIC.net;
+    const reportParams = params => Object.fromEntries(Object.entries(params).filter(([,v])=>!ArrayBuffer.isView(v)));
     for (let k = 0; k < total; k++) {
       const ix = idxOf(k);
       const P = { ...base };
       grid.forEach((g, i) => { P[g.name] = g.values[ix[i]]; });
       const r = run(d, spec, P, range);
       const s = stats(r.trades);
-      cells[k] = { ix, P, s, m: s.trades ? M(s) : 0, ok: s.trades >= minTrades, error: r.error };
+      cells[k] = { ix, P, s, m: s.trades ? M(s) : 0, ok: !r.error && s.trades >= minTrades && Number.isFinite(M(s)), error: r.error };
       if (onProgress && k % 10 === 0) onProgress(k / total);
     }
     for (let k = 0; k < total; k++) {
       const ix = cells[k].ix;
       let sum = 0, cnt = 0, prof = 0;
       const visit = (dim, cur) => {
-        if (dim === dims.length) { const c = cells[keyOf(cur)]; sum += c.m; cnt += 1; if (c.s.net > 0) prof += 1; return; }
+        if (dim === dims.length) { const c = cells[keyOf(cur)]; if (!c.ok) return; sum += c.m; cnt += 1; if (c.s.net > 0) prof += 1; return; }
         for (const dlt of [-1, 0, 1]) { const v = ix[dim] + dlt; if (v >= 0 && v < dims[dim]) visit(dim + 1, [...cur, v]); }
       };
       visit(0, []);
+      cells[k].support = cnt;
       cells[k].robust = cnt ? sum / cnt : 0;
       cells[k].neighboursProfitable = cnt ? prof / cnt : 0;
     }
     const pool = cells.filter((c) => c.ok);
-    const best = [...(pool.length ? pool : cells)].sort((a, b) => b.m - a.m)[0];
-    const robust = [...(pool.length ? pool : cells)].sort((a, b) => b.robust - a.robust || b.m - a.m)[0];
-    return { cells: cells.map((c) => ({ ix: c.ix, P: c.P, m: c.m, robust: c.robust, np: c.neighboursProfitable, ok: c.ok, trades: c.s.trades, net: c.s.net, pf: c.s.pf, winRate: c.s.winRate, maxDD: c.s.maxDD })), dims, total, best: best && { P: best.P, ix: best.ix }, robust: robust && { P: robust.P, ix: robust.ix }, metric };
+    const best = [...pool].sort((a, b) => b.m - a.m)[0];
+    const robust = pool.filter(c => total === 1 || c.support >= 2).sort((a, b) => b.robust - a.robust || b.m - a.m)[0];
+    return { cells: cells.map((c) => ({ ix: c.ix, P: reportParams(c.P), m: c.m, robust: c.robust, np: c.neighboursProfitable, support: c.support, error: c.error, ok: c.ok, trades: c.s.trades, net: c.s.net, pf: c.s.pf, winRate: c.s.winRate, maxDD: c.s.maxDD })), dims, total, minTrades, range, grid, best: best && { P: reportParams(best.P), ix: best.ix }, robust: robust && { P: reportParams(robust.P), ix: robust.ix }, metric };
+  }
+
+  // Store a compact record of the actual minutes tested, including idle sessions.
+  // Only run on completed reports, never in the inner parameter sweep.
+  function coverage(d, windows) {
+    const sessions = [];
+    const value = new Float64Array(1), words = new Uint32Array(value.buffer);
+    const columns = [d.o,d.h,d.l,d.c,d.v,...(d.flow || [])];
+    let w = 0, row;
+    for (let j=0; j<d.t.length; j++) {
+      const t=d.t[j];
+      while (windows[w] && t >= (windows[w].to ?? Infinity)) w++;
+      if (!windows[w]) break;
+      if (t < (windows[w].from ?? -Infinity)) continue;
+      if (!row || row.day !== d.tday[j]) {
+        row = {day:d.tday[j], spans:[], minutes:0, checksum:2166136261,
+          open:d.o[j], high:d.h[j], low:d.l[j], skip:windows[w].skip};
+        sessions.push(row);
+      }
+      const spans=row.spans;
+      if (spans.length && t < spans[spans.length-1]) throw Error('Backtest minutes overlap or are out of order.');
+      if (spans[spans.length-1] === t) spans[spans.length-1]=t+60;
+      else spans.push(t,t+60);
+      row.minutes++;
+      row.high=Math.max(row.high,d.h[j]); row.low=Math.min(row.low,d.l[j]); row.close=d.c[j];
+      for (const series of columns) {
+        value[0]=series[j];
+        row.checksum=Math.imul(Math.imul(row.checksum ^ words[0],16777619) ^ words[1],16777619)>>>0;
+      }
+    }
+    return sessions;
   }
 
   // ------------------------------------------------------------------------------------------- walk-forward
   /** Rolling windows: tune on `trainDays` trading days (the most robust setting), then trade the next `testDays` with it. */
   function walkForward(d0, spec, base, grid, range, { trainDays = 120, testDays = 40, metric = 'net', minTrades = 20, onProgress } = {}) {
     const d = prep(d0);
+    if (![trainDays,testDays,minTrades].every(n=>Number.isSafeInteger(n) && n>0))
+      throw Error('Training days, test days and minimum trades must be positive integers.');
+    const skipped = [], baseline = [], trials = [];
     const dayStarts = [];
     for (let j = 0; j < d.t.length; j++) {
       if (d.t[j] < (range.from ?? -Infinity) || d.t[j] >= (range.to ?? Infinity)) continue;
@@ -472,17 +611,37 @@ export function makeEngine() {
       const train = { from: tAt(k), to: tAt(k + trainDays) };
       const test = { from: tAt(k + trainDays), to: tAt(Math.min(dayStarts.length, k + trainDays + testDays)) };
       const sw = grid.length ? sweep(d, spec, base, grid, train, { metric, minTrades }) : null;
+      trials.push({train,test,cells:sw?.cells.map(c=>({ix:c.ix,net:c.net,trades:c.trades,score:c.m,ok:c.ok,error:c.error})) || []});
+      if (sw && !sw.robust) {
+        skipped.push({train,test,reason: sw.best ? 'No eligible neighbouring settings' :
+          sw.cells.some(c=>c.error) ? 'Strategy errors' : 'Insufficient training trades'});
+        onProgress?.((s + 1) / steps);
+        continue;
+      }
       const P = sw ? { ...base, ...sw.robust.P } : base;
-      const tr = stats(run(d, spec, P, train).trades);
-      const ts = run(d, spec, P, test).trades;
+      const fit = run(d, spec, P, train);
+      const tr = stats(fit.trades);
+      if (fit.error || tr.trades < minTrades) {
+        skipped.push({train,test,reason:fit.error || 'Insufficient training trades'});
+        onProgress?.((s + 1) / steps);
+        continue;
+      }
+      const forward = run(d, spec, P, test);
+      if (forward.error) throw Error('Walk-forward stopped at a strategy error. ' + forward.error);
+      const ts = forward.trades;
+      const fixed = grid.length ? run(d,spec,base,test) : forward;
+      if (fixed.error) throw Error('Fixed-parameter comparison failed. ' + fixed.error);
+      baseline.push(...fixed.trades);
       oos.push(...ts);
-      folds.push({ train, test, P, trainStats: tr, testStats: stats(ts), trainDays, testDays: Math.min(testDays, dayStarts.length - k - trainDays) });
+      folds.push({ train, test, P: Object.fromEntries(Object.entries(P).filter(([k])=>k!=='sig')), trainStats: tr, testStats: stats(ts), trainDays, testDays: Math.min(testDays, dayStarts.length - k - trainDays) });
       if (onProgress) onProgress((s + 1) / Math.max(1, steps));
     }
-    const perDay = (st, days) => (days ? st.net / days : 0);
-    const trainRate = folds.reduce((a, f) => a + perDay(f.trainStats, f.trainDays), 0) / Math.max(1, folds.length);
-    const testRate = folds.reduce((a, f) => a + perDay(f.testStats, f.testDays), 0) / Math.max(1, folds.length);
-    return { folds, oos, stats: stats(oos), efficiency: trainRate > 0 ? testRate / trainRate : null };
+    const rate = (key, days) => folds.reduce((a,f)=>a+f[key].net,0) /
+      Math.max(1,folds.reduce((a,f)=>a+f[days],0));
+    const trainRate = rate('trainStats','trainDays');
+    const testRate = rate('testStats','testDays');
+    const windows = [...folds.map(f=>f.test), ...skipped.map(f=>({...f.test,skip:f.reason}))].sort((a,b)=>a.from-b.from);
+    return { sessions:coverage(d,windows), folds, skipped, trials, grid, metric, minTrades, baseline:stats(baseline), attempted: steps, oos, stats: stats(oos), efficiency: trainRate > 0 ? testRate / trainRate : null };
   }
 
   // ------------------------------------------------------------------------------------------- Monte Carlo
@@ -519,9 +678,24 @@ export function makeEngine() {
   /** Everything a results page needs from one setting: in-sample (and out-of-sample once unlocked) trades and stats,
    *  Monte Carlo, a +1 tick slippage stress test and the random-entry baseline — all on the in-sample period. */
   function analyze(d, spec, P, { is, oos, initial = 50000, checks = true } = {}) {
-    const a = run(d, spec, P, is);
-    const out = { is: { trades: a.trades, stats: stats(a.trades, initial, a), error: a.error } };
-    if (oos) { const b = run(d, spec, P, oos); out.oos = { trades: b.trades, stats: stats(b.trades, initial, b), error: b.error }; }
+    // Keep replay inputs out of parameter sweeps and Monte Carlo runs.
+    const capture = range => {
+      const result = run(d, spec, P, range, {capture: true});
+      for (const trade of result.trades.slice(-300)) {
+        const r = trade.replay;
+        r.bars = [];
+        // Exits that come from the clock or a rule, at the time the backtest took them. Stops, targets and trails are left to the ticks.
+        r.forced = { time: 'Time', bars: 'Bar limit', signal: 'Exit rule', reverse: 'Reversal', eod: 'End of day', end: 'End of data' }[trade.r] ? { at: trade.x, why: { time: 'Time', bars: 'Bar limit', signal: 'Exit rule', reverse: 'Reversal', eod: 'End of day', end: 'End of data' }[trade.r], last: trade.r === 'eod' || trade.r === 'end' } : null;
+        for (let j = r.start; j < d.t.length && d.t[j] <= trade.x; j++) {
+          if (d.t[j] - d.t[r.start] >= 21600) { r.bars = []; break; }
+          r.bars.push([d.t[j], d.o[j], d.h[j], d.l[j], d.c[j], d.v[j]]);
+        }
+      }
+      return result;
+    };
+    const a = capture(is);
+    const out = { is: { sessions:coverage(d,[is || {}]), trades: a.trades, stats: stats(a.trades, initial, a), error: a.error, skips: a.skips } };
+    if (oos) { const b = capture(oos); out.oos = { sessions:coverage(d,[oos]), trades: b.trades, stats: stats(b.trades, initial, b), error: b.error, skips: b.skips }; }
     if (checks && a.trades.length) {
       out.mc = monteCarlo(a.trades);
       out.stress = stats(run(d, { ...spec, slip: (Number(spec.slip) || 0) + 1 }, P, is).trades, initial);

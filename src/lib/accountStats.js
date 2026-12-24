@@ -1,12 +1,36 @@
 // Account costs, payouts and return on investment.
-import { summarize } from './stats';
+import { summarize, groupByDay, closeDay } from './stats.js';
 
 export const PAYOUT_STATUSES = ['Paid', 'Pending', 'Rejected'];
 export const PAYOUT_METHODS = ['Rise', 'Plane', 'Wise', 'Bank transfer', 'Crypto', 'PayPal', 'Other'];
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 /** What an account cost you: purchase price plus resets / activation fees. */
-export const accountCost = (a) => num(a?.cost) + num(a?.fees);
+export const FEE_KINDS = ['Reset', 'Activation', 'Monthly', 'Data', 'Other'];
+export const feeLog = (a) => (Array.isArray(a?.feeLog) ? a.feeLog.filter((f) => num(f?.amount) > 0) : []);
+export const accountCost = (a) => num(a?.cost) + num(a?.fees) + feeLog(a).reduce((s, f) => s + num(f.amount), 0);
+/** The account with only the costs that fall inside a period (the purchase on its date, each fee on its own). */
+export function costsIn(a, inPeriod) {
+  const bought = inPeriod(accountBought(a));
+  return { ...a, cost: bought ? a.cost : 0, fees: bought ? a.fees : 0, feeLog: feeLog(a).filter((f) => inPeriod(f.date)) };
+}
+
+/** A payout moved to another status: when it was asked for stays, and each step is dated. */
+export function payoutStep(p, status, today, now = new Date()) {
+  if (p.status === status) return {};
+  const out = { status, history: [...(p.history || []), { status, at: now.toISOString() }] };
+  if (!p.requestedAt) out.requestedAt = p.date;
+  if (status === 'Paid') out.date = today;
+  return out;
+}
+
+/** What an account has done since its last payout: the facts firms ask about, not whether the firm will pay. */
+export function sinceLastPayout(account, payouts, trades) {
+  const last = payouts.filter((p) => p.accountId === account.id && p.status !== 'Rejected' && p.date).map((p) => p.requestedAt || p.date).sort().pop() || null;
+  const mine = trades.filter((t) => t.accountId === account.id && (!last || closeDay(t) > last)), days = groupByDay(mine);
+  const net = Math.round(days.reduce((s, d) => s + d.net, 0) * 100) / 100, best = days.length ? Math.max(...days.map((d) => d.net)) : 0;
+  return { since: last, net, days: days.length, green: days.filter((d) => d.net > 0).length, best, bestShare: net > 0 && best > 0 ? (best / net) * 100 : null };
+}
 export const accountBought = (a) => a?.purchasedAt || a?.createdAt || null;
 
 /**
@@ -35,7 +59,8 @@ export function portfolioStats(accounts, payouts = [], trades = [], gaps = {}) {
 
   // running net: costs on the day an account was bought, payouts on the day they were received
   const events = [
-    ...rows.filter((r) => r.cost > 0 && accountBought(r.a)).map((r) => ({ date: accountBought(r.a), v: -r.cost, tip: `${r.a.name || r.a.id} bought` })),
+    ...rows.filter((r) => num(r.a.cost) + num(r.a.fees) > 0 && accountBought(r.a)).map((r) => ({ date: accountBought(r.a), v: -(num(r.a.cost) + num(r.a.fees)), tip: `${r.a.name || r.a.id} bought` })),
+    ...rows.flatMap((r) => feeLog(r.a).filter((f) => f.date).map((f) => ({ date: f.date, v: -num(f.amount), tip: `${r.a.name || r.a.id} · ${f.kind || 'fee'}` }))),
     ...paidList.filter((x) => x.date).map((x) => ({ date: x.date, v: num(x.amount), tip: `Payout · ${x.accountId}` })),
   ].sort((a, b) => a.date.localeCompare(b.date));
   let run = 0;

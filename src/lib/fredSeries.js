@@ -26,7 +26,7 @@ export const SERIES = {
   MORTGAGE30US: { label: '30-Year Mortgage Rate', unit: 'pct', chg: 'bps', demo: [6.84, 'w', 0.06] },
   // ---- policy & liquidity ----
   WALCL: { label: 'Fed Total Assets', unit: 'usdB', scale: 0.001, demo: [6741, 'w', 12, -9] },
-  WRESBAL: { label: 'Bank Reserve Balances', unit: 'usdB', demo: [3105, 'w', 45] },
+  WRESBAL: { label: 'Bank Reserve Balances', unit: 'usdB', scale: 0.001, demo: [3105, 'w', 45] },
   RRPONTSYD: { label: 'Overnight Reverse Repo', unit: 'usdB', demo: [2, 'd', 3, -0.6] },
   WTREGEN: { label: 'Treasury General Account', unit: 'usdB', scale: 0.001, demo: [917, 'w', 35] },
   BOGMBASE: { label: 'Monetary Base (M0)', unit: 'usdB', scale: 0.001, demo: [5460, 'm', 40] },
@@ -331,7 +331,7 @@ function fmtAbs(def, a) {
 export function fmtChange(def, d) {
   if (d == null || !Number.isFinite(d)) return '—';
   if (def.chg === 'bps') { const b = Math.round(d * 100); return `${b > 0 ? '+' : b < 0 ? '−' : '+'}${Math.abs(b)} bps`; }
-  if (def.chg === 'pp') { const dp = def.dp ?? 2, r = Math.round(d * 10 ** dp) / 10 ** dp; return `${r < 0 ? '−' : '+'}${nf(Math.abs(r), dp)}%`; }
+  if (def.chg === 'pp') { const dp = def.dp ?? 2, r = Math.round(d * 10 ** dp) / 10 ** dp; return `${r < 0 ? '−' : '+'}${nf(Math.abs(r), dp)} pp`; }
   return fmtValue({ ...def, sign: true }, d, { sign: true }).replace(/^(?=[\d$])/, '+');
 }
 /** axis tick: short form */
@@ -356,38 +356,110 @@ export function rawIds(ids) {
 }
 
 // ---------- correlation ----------
-/** align series on their common dates → returns per series (log returns, or plain differences for series that can be ≤ 0) */
-export function alignedReturns(lists) {
-  const maps = lists.map((obs) => new Map((obs || []).map(([d, v]) => [d, v])));
-  const dates = [...(maps[0]?.keys() || [])].filter((d) => maps.every((m) => m.has(d))).sort();
-  const rets = maps.map((m) => {
-    const pos = dates.every((d) => m.get(d) > 0);
-    return dates.slice(1).map((d, i) => (pos ? Math.log(m.get(d) / m.get(dates[i])) : m.get(d) - m.get(dates[i])));
-  });
-  return { dates: dates.slice(1), rets };
+/** Prices move in percent; a yield, a spread or a score moves in points. */
+const inPoints = (def, vals) => def?.unit === 'pct' || vals.some((v) => !(v > 0));
+/** Two series on the dates both have a figure → { dates, a, b, gaps }: each one's move since the last shared date.
+ *  A day only one of them traded is skipped, never counted as no move; `gaps` counts moves that span such days. */
+export function pairReturns(x, y, dx, dy) {
+  const m = new Map(y || []);
+  const rows = (x || []).filter(([d]) => m.has(d)).map(([d, v]) => [d, v, m.get(d)]);
+  const px = inPoints(dx, rows.map((r) => r[1])), py = inPoints(dy, rows.map((r) => r[2]));
+  const steps = rows.slice(1).map((r, i) => (Date.parse(r[0]) - Date.parse(rows[i][0])) / DAY).sort((p, q) => p - q);
+  const usual = steps[Math.floor(steps.length / 2)] || 1;
+  const out = { dates: [], a: [], b: [], wide: [] };
+  for (let i = 1; i < rows.length; i++) {
+    const [d, a1, b1] = rows[i], [d0, a0, b0] = rows[i - 1];
+    out.dates.push(d);
+    out.a.push(px ? a1 - a0 : Math.log(a1 / a0));
+    out.b.push(py ? b1 - b0 : Math.log(b1 / b0));
+    out.wide.push((Date.parse(d) - Date.parse(d0)) / DAY > (usual <= 1 ? 4 : usual * 1.6));
+  }
+  return out;
 }
-export function pearson(a, b) {
+export const MIN_PAIRS = 20;
+/** Pearson correlation, or null when there are too few pairs (or one side never moved) to say anything. */
+export function pearson(a, b, min = 3) {
   const n = Math.min(a.length, b.length);
-  if (n < 3) return 0;
+  if (n < min) return null;
   let ma = 0, mb = 0;
   for (let k = 0; k < n; k++) { ma += a[k]; mb += b[k]; }
   ma /= n; mb /= n;
   let sxy = 0, sxx = 0, syy = 0;
   for (let k = 0; k < n; k++) { const x = a[k] - ma, y = b[k] - mb; sxy += x * y; sxx += x * x; syy += y * y; }
-  return sxx && syy ? sxy / Math.sqrt(sxx * syy) : 0;
+  return sxx && syy ? sxy / Math.sqrt(sxx * syy) : null;
 }
-/** Pearson correlation of daily returns over the last `n` common days */
-export function correlationMatrix(lists, n) {
-  const { dates, rets } = alignedReturns(lists);
-  const tail = rets.map((r) => r.slice(-n));
-  const m = tail.map((ri, i) => tail.map((rj, j) => (i === j ? 1 : pearson(ri, rj))));
-  return { m, n: tail[0]?.length || 0, end: dates[dates.length - 1] || null };
+/** The range the true correlation is likely in (95%), given how many pairs were counted. */
+export function corrRange(r, n) {
+  if (r == null || n < 5) return null;
+  const z = Math.atanh(Math.max(-0.9999, Math.min(0.9999, r))), e = 1.96 / Math.sqrt(n - 3);
+  return [Math.tanh(z - e), Math.tanh(z + e)];
 }
-/** rolling correlation of two series' returns: [[date, r], …] */
-export function rollingCorrelation(a, b, n) {
-  const { dates, rets: [ra, rb] } = alignedReturns([a, b]);
+/** Every pair over its own last `n` shared days: { m: [[r]], n: [[pairs counted]], end } */
+export function correlationMatrix(lists, n, defs = []) {
+  const m = lists.map(() => []), counts = lists.map(() => []);
+  let end = null;
+  for (let i = 0; i < lists.length; i++) {
+    m[i][i] = 1; counts[i][i] = Math.min(n, Math.max(0, lists[i].length - 1));
+    for (let j = i + 1; j < lists.length; j++) {
+      const p = pairReturns(lists[i], lists[j], defs[i], defs[j]);
+      const a = p.a.slice(-n), b = p.b.slice(-n);
+      m[i][j] = m[j][i] = pearson(a, b, MIN_PAIRS);
+      counts[i][j] = counts[j][i] = a.length;
+      const e = p.dates[p.dates.length - 1];
+      if (e && (!end || e > end)) end = e;
+    }
+  }
+  return { m, n: counts, end };
+}
+/** rolling correlation of two series' moves: [[date, r], …] */
+export function rollingCorrelation(a, b, n, da, db) {
+  const p = pairReturns(a, b, da, db);
   const out = [];
-  for (let k = n; k <= dates.length; k++) out.push([dates[k - 1], pearson(ra.slice(k - n, k), rb.slice(k - n, k))]);
+  for (let k = n; k <= p.dates.length; k++) { const r = pearson(p.a.slice(k - n, k), p.b.slice(k - n, k)); if (r != null) out.push([p.dates[k - 1], r]); }
+  return out;
+}
+/** How steady a pair is: separate (not overlapping) windows, and calm days against days the VIX closed at `line` or more. */
+export function pairStudy(a, b, n, da, db, vix = [], line = 25) {
+  const p = pairReturns(a, b, da, db);
+  const blocks = [];
+  for (let k = p.dates.length; k - n >= 0; k -= n) blocks.unshift({ from: p.dates[k - n], to: p.dates[k - 1], r: pearson(p.a.slice(k - n, k), p.b.slice(k - n, k)) });
+  const v = new Map(vix), pick = (test) => { const ix = p.dates.map((d, i) => (v.has(d) && test(v.get(d)) ? i : -1)).filter((i) => i >= 0); const x = ix.map((i) => p.a[i]), y = ix.map((i) => p.b[i]); return { n: ix.length, r: pearson(x, y, MIN_PAIRS) }; };
+  return { blocks, stress: pick((x) => x >= line), calm: pick((x) => x < line), wide: p.wide.slice(-n).filter(Boolean).length, from: p.dates[Math.max(0, p.dates.length - n)] || null, line };
+}
+
+// ---------- comparing on the same footing ----------
+/** The first date every series has a figure on or before: rebasing anywhere earlier would compare different starts. */
+export const commonStart = (lists) => lists.map((l) => l?.[0]?.[0]).filter(Boolean).sort().pop() || null;
+/** Average by calendar month, finished months only, dated the first (how the OECD's monthly series are built). */
+export function monthly(obs) {
+  const by = new Map();
+  for (const [d, v] of obs || []) { const k = d.slice(0, 7); const x = by.get(k) || { s: 0, n: 0 }; x.s += v; x.n++; by.set(k, x); }
+  const keys = [...by.keys()].sort();
+  const last = obs?.length && freqOf(obs) !== 'm' && freqOf(obs) !== 'q' ? obs[obs.length - 1][0] : null;
+  const open = last && new Date(Date.parse(last) + 4 * DAY).toISOString().slice(0, 7) === last.slice(0, 7) ? last.slice(0, 7) : null; // the month still running
+  return keys.filter((k) => k !== open).map((k) => [`${k}-01`, by.get(k).s / by.get(k).n]);
+}
+/** One series minus another, only on periods both have. Different frequencies meet at monthly averages. */
+export function difference(a, b) {
+  const slow = (o) => ['m', 'q'].includes(freqOf(o));
+  if (slow(a) !== slow(b)) { a = monthly(a); b = monthly(b); }
+  const m = new Map(b);
+  return a.filter(([d]) => m.has(d)).map(([d, v]) => [d, v - m.get(d)]);
+}
+/** Net positions dated by when the CFTC published them, so a line never shows a report before anyone could read it. */
+export const cotLine = (rows, published = {}, byRelease = true) => (rows || []).map((r) => [byRelease ? published[r[0]] || r[0] : r[0], r[2] - r[3]]).filter((r, i, all) => !all[i + 1] || all[i + 1][0] !== r[0]);
+
+/** Series ready for a page from the server's answer; with `asOf` (ms), as they stood then. */
+export function buildSeries(ids, got, { from = null, known = null } = {}) {
+  const cut = (obs) => (from ? obs.filter((r) => r[0] >= from) : obs);
+  const raw = (x) => (known ? known(x, got[x]) : got[x]?.obs);
+  const out = {};
+  for (const id of ids) {
+    const def = seriesDef(id);
+    const src = def.derive || [id];
+    const obs = def.derive ? derive(def.fn, src.map((x) => transform(seriesDef(x), raw(x)))) : transform(def, raw(id));
+    out[id] = { id, def, obs, view: cut(obs), error: src.map((x) => got[x]?.error).find(Boolean) || null, pending: src.some((x) => got[x]?.pending) };
+  }
   return out;
 }
 

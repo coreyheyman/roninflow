@@ -1,11 +1,10 @@
 // The Trading Coach's context filters: which trades a question is about — by strategy, the day's market condition
 // (from the diary's pre-session check-in), tags and edge blockers — on top of the account and period.
-import { keyOf, toDate } from './stats';
+import { closeDay as dayOf } from './stats';
 
 export const ANY = '__any', NONE = '__none';
 export const EMPTY_FILTERS = { strategy: '', regime: '', tags: [], blockers: [] };
 
-const dayOf = (t) => keyOf(toDate(String(t.entry)));
 
 /** The trades that pass the filters. Tags and blockers match any of those picked. */
 export function filterScope(trades, state, f = {}) {

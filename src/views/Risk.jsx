@@ -25,6 +25,7 @@ export default function Risk() {
   const [sym, setSym] = useState('MES');
   const [stop, setStop] = useState(8);
   const [fee, setFee] = useState(0.62);
+  const [slip, setSlip] = useState(0);
   const acct = state.accounts.find((a) => a.id === state.settings.account);
   const t = risk.tier;
 
@@ -50,7 +51,7 @@ export default function Risk() {
     const days = Math.max(14, Math.min(90, Number(cfg.lookbackDays) || 30, 30));
     const from = keyOf(new Date(Date.now() - days * 86400000));
     const prevFrom = keyOf(new Date(Date.now() - 2 * days * 86400000));
-    const day = (x) => String(x.entry).slice(0, 10);
+    const day = (x) => String(x.exit || x.entry).slice(0, 10);
     const recent = trades.filter((x) => day(x) >= from);
     const prev = trades.filter((x) => day(x) >= prevFrom && day(x) < from);
     const id = state.settings.account;
@@ -102,8 +103,11 @@ export default function Risk() {
   }, [trades, state, risk, cfg, acct, ruin]);
 
   const pv = POINT_VALUE[sym] || 1;
-  const perContract = stop * pv + fee * 2;
-  const qty = (r) => Math.max(0, Math.floor(r / perContract));
+  const tick = TICK[sym];
+  const valid = Number.isFinite(stop) && stop > 0 && fee !== '' && Number.isFinite(Number(fee)) && fee >= 0 && slip !== '' && Number.isInteger(Number(slip)) && slip >= 0;
+  const stopTicks = Math.ceil(stop / tick - 1e-9);
+  const perContract = valid ? (stopTicks + 2 * slip) * tick * pv + fee * 2 : 0;
+  const qty = (r) => perContract > 0 ? Math.max(0, Math.floor(r / perContract)) : 0;
   const maxScale = Math.max((risk.steps.at(-1)?.at || 0) * 1.25, risk.dd * 1.1, 1);
   const pct = (v) => `${Math.min(100, (v / maxScale) * 100)}%`;
 
@@ -219,8 +223,9 @@ export default function Risk() {
           <div className="panel-head"><div className="card-title row gap8"><Calculator size={15} /> Position size for this tier</div></div>
           <div className="row gap12 wrap">
             <div className="field" style={{ width: 120 }}><label className="label">Symbol</label><select className="select" value={sym} onChange={(e) => setSym(e.target.value)}>{SYMS.map((s) => <option key={s}>{s}</option>)}</select></div>
-            <div className="field" style={{ width: 140 }}><label className="label">Stop (points)</label><input className="input" type="number" step={TICK[sym] || 0.25} value={stop} onChange={(e) => setStop(Number(e.target.value))} /></div>
-            <div className="field" style={{ width: 160 }}><label className="label">Commission / side (USD)</label><input className="input" type="number" step="0.01" value={fee} onChange={(e) => setFee(Number(e.target.value))} /></div>
+            <div className="field" style={{ width: 140 }}><label className="label">Stop (points)</label><input className="input" type="number" min={tick} step={tick} value={stop} onChange={(e) => setStop(Number(e.target.value))} /></div>
+            <div className="field" style={{ width: 160 }}><label className="label">Commission / side (USD)</label><input className="input" type="number" min={0} step="0.01" value={fee} onChange={(e) => setFee(e.target.value)} /></div>
+            <div className="field" style={{ width: 150 }}><label className="label">Slippage ticks / side</label><input className="input" type="number" min={0} step={1} value={slip} onChange={(e) => setSlip(e.target.value)} /></div>
           </div>
           <div className="row gap16" style={{ marginTop: 16 }}>
             {[['Min risk', t.riskMin], ['Max risk', t.riskMax]].map(([k, r]) => (
@@ -231,7 +236,7 @@ export default function Risk() {
               </div>
             ))}
           </div>
-          <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>{stop} pt × {fmtMoney(pv)}/pt + round-trip fees = {fmtMoney(perContract)} per contract.{qty(t.riskMax) === 0 && ' Your stop is too wide for this tier — tighten it or skip the trade.'}</div>
+          <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>{valid ? <>{Number((stopTicks * tick).toFixed(8))} pt stop rounded up to ticks, plus fees and modeled slippage both ways = {fmtMoney(perContract)} per contract. Gaps can exceed this estimate.</> : 'Enter a positive stop, nonnegative fees and whole slippage ticks.'}</div>
         </div>
         <div className="col gap16">
           <div className="panel">

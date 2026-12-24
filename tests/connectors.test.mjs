@@ -49,7 +49,7 @@ test('wineUserDirs finds the Windows user folders in Wine / CrossOver prefixes o
   mk('Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/users/Public');
   mk('.mt5/drive_c/users/al');                                                             // MetaQuotes' Linux script
   mk('Library/Application Support/CrossOver/Bottles/Sierra/drive_c/users/crossover');      // a CrossOver bottle
-  const found = wineUserDirs(home, 'darwin').map((d) => pathW.relative(home, d)).sort();
+  const found = wineUserDirs(home, 'darwin').map((d) => pathW.relative(home, d).split(pathW.sep).join('/')).sort();
   assert.deepEqual(found, [
     '.mt5/drive_c/users/al',
     'Library/Application Support/CrossOver/Bottles/Sierra/drive_c/users/crossover',
@@ -63,15 +63,14 @@ test('a MetaTrader trade written inside the Mac MT5 app reaches the journal', ()
   const common = pathW.join(home, 'Library/Application Support/net.metaquotes.wine.metatrader5/drive_c/users/user/AppData/Roaming/MetaQuotes/Terminal/Common/Files/TradeJournal');
   fsW.mkdirSync(common, { recursive: true });
   fsW.writeFileSync(pathW.join(common, 'mt5-12345.jsonl'), JSON.stringify({ platform: 'MetaTrader 5', account: '12345', id: 't1', symbol: 'EURUSD', side: 'Long', qty: 0.1, entryTime: '2026-11-10T09:00:00Z', exitTime: '2026-11-10T10:00:00Z', entryPrice: 1.1, exitPrice: 1.101, pnl: 10 }) + '\n');
-  const realHome = process.env.HOME; process.env.HOME = home;
-  try {
-    const got = [];
-    const scan = createDropWatcher({ ingest: (b) => { got.push(b); return {}; }, setHeartbeat: () => {}, log: () => {}, offsets: {} });
-    scan();
-    assert.equal(got.length, 1);
-    assert.equal(got[0].source, 'metatrader');
-    assert.equal(got[0].trades[0].symbol, 'EURUSD');
-  } finally { process.env.HOME = realHome; }
+  const got = [];
+  const dirs = () => wineUserDirs(home, 'darwin').map(u =>
+    [pathW.join(u, 'AppData', 'Roaming', 'MetaQuotes', 'Terminal', 'Common', 'Files', 'TradeJournal'), 0]);
+  const scan = createDropWatcher({ dirs, ingest: (b) => { got.push(b); return {}; }, setHeartbeat: () => {}, log: () => {}, offsets: {} });
+  scan();
+  assert.equal(got.length, 1);
+  assert.equal(got[0].source, 'metatrader');
+  assert.equal(got[0].trades[0].symbol, 'EURUSD');
 });
 
 test('Webull request signature matches the documented example', async () => {

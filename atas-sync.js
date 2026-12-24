@@ -11,6 +11,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** What can have changed an order (desktop/roninflow/orders.cjs). */
+const CAUSES = new Set(['you', 'copy', 'rules', 'journal', 'pair', 'outside']);
+
 export function createAtasHandler(dir = path.resolve('data', 'atas-sync')) {
   const file = path.join(dir, 'atas.json');
   let db = { seq: 0, trades: {}, heartbeat: null, received: 0 };
@@ -50,12 +53,25 @@ export function createAtasHandler(dir = path.resolve('data', 'atas-sync')) {
     if (days.has(day)) return days.get(day);
     let events = [];
     try { events = JSON.parse(fs.readFileSync(path.join(ordersDir, `${day}.json`), 'utf8')); } catch { /* none yet */ }
-    const d = { events, keys: new Set(events.map(evKey)), dirty: false };
+    const d = { events, last: new Map(), dirty: false };
+    for (const e of [...events].sort((a, b) => a.t - b.t)) d.last.set(e.id, e);
     days.set(day, d);
     if (days.size > 40) { for (const [k, v] of days) if (!v.dirty && k !== day) { days.delete(k); break; } }
     return d;
   };
-  // the same change can arrive twice (the add-on on several charts): kept once
+  // The same change can arrive twice (the add-on on several charts, or the order history sent again): kept once. An
+  // order moved back to an earlier price is a new change, so only a repeat of the state it is already in is dropped.
+  const isRepeat = (d, ev) => {
+    const last = d.last.get(ev.id);
+    if (!last) return false;
+    if (ev.t >= last.t) return evKey(last) === evKey(ev);
+    let before = null;
+    for (const e of d.events) if (e.id === ev.id) {
+      if (evKey(e) === evKey(ev) && Math.abs(e.t - ev.t) <= 2000) return true;
+      if (e.t <= ev.t && (!before || e.t >= before.t)) before = e;
+    }
+    return !!before && evKey(before) === evKey(ev);
+  };
   function evKey(e) { return [e.id, e.state, e.status, e.price, e.trigger, e.qty, e.unfilled].join('|'); }
   let ordersTimer = null;
   const saveOrders = () => {
@@ -77,7 +93,16 @@ export function createAtasHandler(dir = path.resolve('data', 'atas-sync')) {
 
   const same = (a, b) => ['account', 'security', 'openTime', 'closeTime', 'openPrice', 'closePrice', 'openVolume', 'pnl', 'commission', 'comment'].every((k) => String(a[k] ?? '') === String(b[k] ?? ''));
 
-  return async function atasHandler(req, res, next) {
+  /** Recorded order changes between two times, and the first day any were recorded. */
+  const ordersBetween = (from, to) => {
+    const out = new Map();
+    for (let t = from; t <= to + 86400e3; t += 86400e3) for (const e of loadDay(dayOf(t)).events) if (e.t >= from && e.t <= to) out.set(evKey(e) + '|' + e.t, e);
+    let since = null;
+    try { const files = fs.readdirSync(ordersDir).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort(); if (files.length) since = Date.parse(`${files[0].slice(0, 10)}T00:00:00Z`); } catch { /* none yet */ }
+    return { events: [...out.values()].sort((a, b) => a.t - b.t), since };
+  };
+
+  const handler = async function atasHandler(req, res, next) {
     const url = new URL(req.url, 'http://localhost');
     const route = url.pathname.replace(/^\/api\/atas/, '').replace(/\/$/, '') || '/';
     try {
@@ -108,11 +133,11 @@ export function createAtasHandler(dir = path.resolve('data', 'atas-sync')) {
         let added = 0;
         for (const e of b.events || []) {
           if (!e || e.id == null || !Number.isFinite(Number(e.t))) continue;
-          const ev = { id: String(e.id), t: Number(e.t), account: String(e.account || '').trim(), symbol: String(e.symbol || ''), side: e.side === 'buy' ? 'buy' : 'sell', type: String(e.type || ''), state: String(e.state || ''), status: String(e.status || ''), price: Number(e.price) || 0, trigger: Number(e.trigger) || 0, qty: Number(e.qty) || 0, unfilled: Number(e.unfilled) || 0 };
+          const ev = { id: String(e.id), t: Number(e.t), account: String(e.account || '').trim(), symbol: String(e.symbol || ''), side: e.side === 'buy' ? 'buy' : 'sell', type: String(e.type || ''), state: String(e.state || ''), status: String(e.status || ''), price: Number(e.price) || 0, trigger: Number(e.trigger) || 0, qty: Number(e.qty) || 0, unfilled: Number(e.unfilled) || 0, ...(CAUSES.has(e.by) ? { by: e.by } : {}) };
           const d = loadDay(dayOf(ev.t));
-          const k = evKey(ev);
-          if (d.keys.has(k)) continue;
-          d.keys.add(k); d.events.push(ev); d.dirty = true; added++;
+          if (isRepeat(d, ev)) continue;
+          if (!(d.last.get(ev.id)?.t > ev.t)) d.last.set(ev.id, ev);
+          d.events.push(ev); d.dirty = true; added++;
         }
         if (added) saveOrders();
         return send(res, 200, { ok: true, added });
@@ -165,6 +190,8 @@ export function createAtasHandler(dir = path.resolve('data', 'atas-sync')) {
       return send(res, 400, { error: e.message });
     }
   };
+  handler.ordersBetween = ordersBetween;
+  return handler;
 }
 
 /** Vite plugin: mounts the receiver on the dev and preview servers. */

@@ -254,3 +254,22 @@ export function similarity(a, b) {
   for (const w of A) if (B.has(w)) n++;
   return n / Math.min(A.size, B.size);
 }
+
+const figures = (s) => new Set((String(s || '').match(/\d+(?:[.,]\d+)*/g) || []).map((x) => x.replace(/,/g, '').replace(/\.0+$/, '')));
+// titles that only say what kind of post it was: two of them aren't the same story
+const EMPTY = /^(image|video|quote|photo|link|re-?truth|untitled)?\s*(post|truth|video|image)\b.*\b(from|on)\b.*\d{4}\s*$/i;
+const plain = (u) => String(u || '').toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+/** Is this the same piece of news as an earlier line (carried by another feed, or sent again)? */
+export function sameNews(a, b) {
+  if (a.src === 'calendar' || b.src === 'calendar') return false; // every release is its own event, however alike the names
+  const la = plain(a.link), lb = plain(b.link);
+  // the same page: a repeat, unless its headline was rewritten for something new (live pages are)
+  if (la && la === lb && la.includes('/')) return a.title === b.title || similarity(a.title, b.title) >= 0.8;
+  if (EMPTY.test(a.title) || EMPTY.test(b.title)) return false;
+  // “cut by 25” and “cut by 50” are different news
+  const fa = figures(a.title), fb = figures(b.title);
+  if (fa.size && fb.size && ![...fa].every((x) => fb.has(x)) && ![...fb].every((x) => fa.has(x))) return false;
+  const gap = Math.abs(a.t - b.t), s = similarity(a.title, b.title), size = Math.min(words(a.title).length, words(b.title).length);
+  if (size < 3) return s === 1 && gap < 3 * 3600e3 && String(a.title).toLowerCase() === String(b.title).toLowerCase();
+  return gap < 3 * 3600e3 ? s >= 0.75 : gap < 24 * 3600e3 && size >= 5 && s >= 0.9;
+}

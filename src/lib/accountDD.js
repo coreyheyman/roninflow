@@ -5,7 +5,7 @@
 // Trailing floors usually stop once they reach the starting balance (a.ddLock !== false).
 // Intraday peaks: the highest balance ever seen live from ATAS (balance + open P&L) and the highest closed
 // balance after any trade — unrealized highs from before live balances existed can't be known.
-import { accountBalanceInfo } from './balance.js';
+import { accountBalanceInfo, withdrawnFrom } from './balance.js';
 import { equityCurve, groupByDay, todayKey } from './stats.js';
 
 export const DD_TYPES = [
@@ -29,7 +29,9 @@ export function accountDrawdown(state, a) {
   const b = state.settings.sync?.balances?.[a.id];
   const fresh = b?.at && Date.now() - new Date(b.at).getTime() < 3 * 60000;
   const openPnl = fresh ? Number(b.openPnl) || 0 : 0;
-  const balance = initial + closedNet + openPnl; // live equity (open P&L while ATAS is connected)
+  // money paid out is gone from the balance, but it was not lost: the high it was taken from still counts
+  const paidOut = info ? info.paidOut : withdrawnFrom(state, a.id);
+  const balance = initial + closedNet + openPnl - paidOut; // live equity (open P&L while ATAS is connected)
 
   let peakNet = 0; // highest net (vs start) that moves the floor
   if (type === 'eod') {
@@ -48,7 +50,7 @@ export function accountDrawdown(state, a) {
   if (locked) floor = initial;
   const left = balance - floor;
   const used = maxDD ? Math.min(maxDD, Math.max(0, maxDD - left)) : 0;
-  return { type, maxDD, floor, balance, left, used, pct: maxDD ? (used / maxDD) * 100 : 0, peak: initial + peakNet, locked, openPnl, live: !!fresh, breached: maxDD > 0 && left <= 0 };
+  return { type, maxDD, floor, balance, left, used, pct: maxDD ? (used / maxDD) * 100 : 0, peak: initial + peakNet, locked, openPnl, paidOut, live: !!fresh, breached: maxDD > 0 && left <= 0 };
 }
 
 /**

@@ -2,7 +2,7 @@
 // Inflation, International): grouped cards with the latest value, its change and a chart over the range you pick;
 // click a card for the full chart, its range and to pin it or compare it.
 import { useMemo, useState } from 'react';
-import { RefreshCw, Star, ChartSpline, ExternalLink, TriangleExclamationPoint as TriangleAlert } from 'lucide-react';
+import { RefreshCw, Star, ChartSpline, Download, ExternalLink, TriangleExclamationPoint as TriangleAlert } from 'lucide-react';
 import MacroSwitch from '../components/MacroSwitch';
 import { Seg, Modal, ModalHead, useSize } from '../components/ui';
 import { AreaSpark, LineChart, PALETTE } from '../components/MacroCharts';
@@ -10,6 +10,7 @@ import { useStore } from '../store/store';
 import { SERIES_PAGES, RANGES, rangeFrom, stats, fmtValue, fmtChange, toneOf, FREQ_LABEL, valueAt, isoDay } from '../lib/fredSeries';
 import { useSeries } from '../lib/useSeries';
 import { useWatch, useOpenCompare } from '../lib/macroWatch';
+import { metaOf, overdue, toCsv } from '../lib/seriesMeta';
 import { MONTHS } from '../lib/stats';
 
 const fmtDay = (d) => { if (!d) return '—'; const [y, m, dd] = d.split('-').map(Number); return `${MONTHS[m - 1]} ${dd}, ${y}`; };
@@ -35,11 +36,26 @@ export function SeriesHead({ title, desc, chips, children }) {
   );
 }
 
+/** Save figures as a spreadsheet file, with what each column means. */
+export function saveCsv(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  a.download = `${name}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+/** What a series measures, in words. */
+export function SeriesFacts({ id }) {
+  const m = metaOf(id);
+  if (!m) return null;
+  return <dl className="ms-facts">{[['Units', m.units], ['Shown as', m.shown], ['Seasons', m.adjusted], ['Inflation', m.basis], ['Comes out', m.release], ['Changes later', m.revised]].map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
+}
+
 /** one series as a card */
 export function SeriesCard({ s, onOpen, tag }) {
   const w = useWatch();
   const st = stats(s.obs);
-  const pinned = w.has(s.id);
+  const pinned = w.has(s.id), late = st && overdue(s.id, st.date, st.freq);
   return (
     <div className="card ms-card" role="button" tabIndex={0} onClick={() => onOpen(s.id)} onKeyDown={(e) => e.key === 'Enter' && onOpen(s.id)}>
       <div className="ms-card-top">
@@ -53,7 +69,7 @@ export function SeriesCard({ s, onOpen, tag }) {
         </>
       ) : <div className="ms-card-val muted">{s.error ? 'No data' : '…'}</div>}
       <AreaSpark obs={s.view} h={44} />
-      <div className="ms-card-foot"><span className="ms-id">{s.id}</span>{tag && <span className="ms-tag">{tag}</span>}{st && <span className="muted">{fmtDay(st.date)}</span>}</div>
+      <div className="ms-card-foot"><span className="ms-id">{s.id}</span>{tag && <span className="ms-tag">{tag}</span>}{st && <span className={late ? 'warn' : 'muted'} title={late ? 'Nothing newer has been published, or the source has stopped updating it' : undefined}>{late ? 'Last print ' : ''}{fmtDay(st.date)}</span>}</div>
     </div>
   );
 }
@@ -78,10 +94,12 @@ export function SeriesModal({ id, s, range, onRange, onClose, target, src = 'FRE
           </div>
         )}
         {s.def.note && <p className="muted ms-note">{s.def.note}</p>}
+        <SeriesFacts id={s.id} />
         <div className="row gap8 wrap" style={{ marginBottom: 10 }}>
           {onRange ? <Seg value={range} onChange={onRange} options={RANGES} /> : <span className="muted" style={{ fontSize: 13 }}>Last {range === '5Y' ? '5 years' : range}</span>}
           <div className="grow" />
           <button className={`btn sm ${w.has(s.id) ? 'on' : ''}`} onClick={() => w.toggle(s.id)}><Star size={14} /> {w.has(s.id) ? 'Pinned' : 'Pin'}</button>
+          <button className="btn sm" onClick={() => saveCsv(s.id, toCsv([{ id: s.id, obs: s.view }], { range, source: src === 'FRED' ? undefined : 'Federal Reserve Bank of New York, Primary Dealer Statistics' }))}><Download size={14} /> Spreadsheet</button>
           <button className="btn sm" onClick={() => compare([s.id])}><ChartSpline size={14} /> Compare</button>
           {src === 'FRED' && !s.def.derive && <a className="btn sm" href={`https://fred.stlouisfed.org/series/${s.id}`} target="_blank" rel="noreferrer"><ExternalLink size={14} /> FRED</a>}
         </div>
@@ -144,6 +162,7 @@ export default function MacroSeries({ page }) {
     <div className="page ms-page">
       <SeriesHead title={<MacroSwitch current={page} />} desc={cfg.desc} chips={[['Series', total], ['Source', cfg.src], ['Refresh', cfg.refresh], ['From', host]]}>
         <Seg value={range} onChange={setRange} options={RANGES} />
+        <button className="icon-btn" title="Save these figures as a spreadsheet" onClick={() => saveCsv(`${page}-${range}`, toCsv(cfg.groups.flatMap((g) => g.ids).filter((id) => series[id]).map((id) => ({ id, obs: series[id].view })), { range, source: cfg.pd ? 'Federal Reserve Bank of New York, Primary Dealer Statistics' : undefined }))}><Download size={16} /></button>
         <button className="icon-btn" onClick={reload} title="Reload"><RefreshCw size={16} className={refreshing ? 'spin' : ''} /></button>
       </SeriesHead>
       {error && <div className="ec-warn"><TriangleAlert size={15} /> {error}</div>}

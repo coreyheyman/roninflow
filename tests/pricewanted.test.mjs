@@ -387,7 +387,9 @@ test('ticks for every add-on: the newest replay request first; NinjaTrader gets 
   void dir;
 });
 
-test('ticks around your trades in the background: offered when no replay is waiting, newest first, until saved', async () => {
+test('ticks around your trades in the background: offered when no replay is waiting, newest first, until saved', async (t) => {
+  // Keep the trade and both padding hours within the same MNQZ26 session regardless of today's roll date.
+  t.mock.method(Date, 'now', () => Date.parse('2026-11-12T17:00:00Z'));
   const now = Math.floor(Date.now() / 1000);
   const H = now - (now % 3600) - 2 * 86400; // two days ago, on the hour
   const { h } = setup({ conn: [{ symbol: 'MNQ', contract: 'MNQZ26', source: 'ninjatrader', entry: new Date((H + 1800) * 1000).toISOString(), exit: new Date((H + 2400) * 1000).toISOString() }] });

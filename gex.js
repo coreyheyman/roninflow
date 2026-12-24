@@ -19,7 +19,7 @@
 // Open interest is published once a day (overnight), so intraday GEX uses the morning's positions — like every GEX tool.
 import fs from 'node:fs';
 import path from 'node:path';
-import { bsGreeks, parseOcc, expiryMs, computeGex, computeVannaCharm, nyDate } from './src/lib/gexMath.js';
+import { bsGreeks, parseOcc, expiryMs, rowExpiryMs, computeGex, computeVannaCharm, nyDate } from './src/lib/gexMath.js';
 import { usMarketDay } from './holidays.js';
 
 export { bsGreeks, parseOcc, expiryMs, computeGex, computeVannaCharm };
@@ -45,6 +45,27 @@ const INDEX = new Set(['SPX', 'NDX', 'RUT', 'VIX', 'XSP', 'DJX', 'OEX', 'XEO', '
 export const FUT_OF = { SPX: 'ES', SPY: 'ES', XSP: 'ES', NDX: 'NQ', QQQ: 'NQ', RUT: 'RTY', IWM: 'RTY' };
 const INDEX_OF_FUT = { ES: 'SPX', MES: 'SPX', NQ: 'NDX', MNQ: 'NDX', RTY: 'RUT', M2K: 'RUT' };
 
+/**
+ * The day's heaviest option activity from the chain's volume: contracts that traded far more than were open (new
+ * positions) or with big premium. Cboe's free chain is ~15 minutes delayed and has no single prints, so this is
+ * volume, not trades; a real-time source (Polygon, Tradier) gives the same list sooner.
+ */
+export function optionFlow(rows, spot, at, { limit = 40, minVol = 200, range = 0.08, maxDays = 60 } = {}) {
+  const t = at || Date.now();
+  // near the money and near term: deep in-the-money legs are mostly box spreads and financing, not views
+  const today = rows.filter((r) => r.vol >= minVol && r.strike > 0 && (!spot || Math.abs(r.strike / spot - 1) <= range)
+    && rowExpiryMs(r) > t - 3600e3 && expiryMs(r.exp) - t <= maxDays * 864e5);
+  const items = today.map((r) => {
+    const px = r.last > 0 ? r.last : r.bid > 0 && r.ask > 0 ? (r.bid + r.ask) / 2 : 0;
+    const premium = px * r.vol * (r.mult || 100);
+    return { exp: r.exp, type: r.type, strike: r.strike, vol: r.vol, oi: r.oi, last: px, premium: Math.round(premium),
+      ratio: r.oi > 0 ? Math.round((r.vol / r.oi) * 100) / 100 : null, otm: r.type === 'C' ? r.strike > spot : r.strike < spot };
+  });
+  // new money first (volume above open interest), then the biggest premium
+  items.sort((a, b) => ((b.ratio ?? 9) >= 1) - ((a.ratio ?? 9) >= 1) || b.premium - a.premium);
+  return items.slice(0, limit);
+}
+
 // ---------- chains ----------
 /** a chain whose options carry volatility or gamma (Cboe's file has neither for the first minutes after the open) */
 export function hasGreeks(rows) {
@@ -60,7 +81,8 @@ function normCboe(j) {
   for (const o of d?.options || []) {
     const p = parseOcc(o.option);
     if (!p) continue;
-    rows.push({ exp: p.exp, type: p.type, strike: p.strike, oi: Number(o.open_interest) || 0, gamma: Number(o.gamma) || 0, iv: Number(o.iv) || 0, mult: 100 });
+    rows.push({ root: p.root, exp: p.exp, type: p.type, strike: p.strike, oi: Number(o.open_interest) || 0, gamma: Number(o.gamma) || 0, iv: Number(o.iv) || 0, mult: 100,
+      vol: Number(o.volume) || 0, last: Number(o.last_trade_price) || 0, bid: Number(o.bid) || 0, ask: Number(o.ask) || 0 });
   }
   // Cboe writes its time in UTC without saying so ("2026-11-18 23:51:04")
   const raw = String(j?.timestamp || d?.last_trade_time || '').trim().replace(' ', 'T');
@@ -152,7 +174,7 @@ export function createGexHandler(dataDir, { log = () => {}, vault = null, fetchI
         for (const o of j.results || []) {
           const d = o.details || {};
           if (!d.strike_price) continue;
-          rows.push({ exp: d.expiration_date, type: d.contract_type === 'put' ? 'P' : 'C', strike: Number(d.strike_price), oi: Number(o.open_interest) || 0, gamma: Number(o.greeks?.gamma) || 0, iv: Number(o.implied_volatility) || 0, mult: Number(d.shares_per_contract) || 100 });
+          rows.push({ root: parseOcc(d.ticker)?.root, exp: d.expiration_date, type: d.contract_type === 'put' ? 'P' : 'C', strike: Number(d.strike_price), oi: Number(o.open_interest) || 0, gamma: Number(o.greeks?.gamma) || 0, iv: Number(o.implied_volatility) || 0, mult: Number(d.shares_per_contract) || 100 });
           if (!spot && o.underlying_asset?.price > 0) spot = Number(o.underlying_asset.price);
         }
         url = j.next_url ? `${j.next_url}${j.next_url.includes('?') ? '&' : '?'}apiKey=${encodeURIComponent(k2)}` : null;
@@ -176,7 +198,7 @@ export function createGexHandler(dataDir, { log = () => {}, vault = null, fetchI
     const rows = [];
     for (const exp of exps.slice(0, 6)) {
       const j = await tradierGet(`/markets/options/chains?symbol=${encodeURIComponent(symbol)}&expiration=${exp}&greeks=true`);
-      for (const o of arr(j?.options?.option)) rows.push({ exp: o.expiration_date || exp, type: o.option_type === 'put' ? 'P' : 'C', strike: Number(o.strike), oi: Number(o.open_interest) || 0, gamma: Number(o.greeks?.gamma) || 0, iv: Number(o.greeks?.mid_iv || o.greeks?.smv_vol) || 0, mult: Number(o.contract_size) || 100 });
+      for (const o of arr(j?.options?.option)) rows.push({ root: o.root_symbol || parseOcc(o.symbol)?.root, exp: o.expiration_date || exp, type: o.option_type === 'put' ? 'P' : 'C', strike: Number(o.strike), oi: Number(o.open_interest) || 0, gamma: Number(o.greeks?.gamma) || 0, iv: Number(o.greeks?.mid_iv || o.greeks?.smv_vol) || 0, mult: Number(o.contract_size) || 100 });
     }
     return { rows, spot, at: now(), source: 'tradier' };
   }
@@ -185,10 +207,17 @@ export function createGexHandler(dataDir, { log = () => {}, vault = null, fetchI
     return arr(j?.expirations?.date).map(String).sort();
   }
 
+  function openExpirations(rows) {
+    // A date may contain both AM and PM series. Check each root before grouping by date.
+    const at = now(), days = new Set();
+    for (const row of rows) if (rowExpiryMs(row) > at) days.add(row.exp);
+    return [...days].sort();
+  }
+
   async function expirations(symbol) {
     try {
       const c = await cboeChain(symbol);
-      return [...new Set(c.rows.map((r) => r.exp))].filter((d) => expiryMs(d) > now()).sort(); // not ones that closed today
+      return openExpirations(c.rows);
     } catch (e) {
       if (cfg.source === 'tradier' && tradierKey()) return tradierExpirations(symbol);
       throw e;
@@ -228,7 +257,7 @@ export function createGexHandler(dataDir, { log = () => {}, vault = null, fetchI
   async function report(symbol, exps, { source = cfg.source } = {}) {
     const free = await cboeChain(symbol).catch((e) => ({ error: e.message }));
     let all = free.rows ? free.rows : [];
-    const list = free.rows ? [...new Set(free.rows.map((r) => r.exp))].filter((d) => expiryMs(d) > now()).sort() : await expirations(symbol);
+    const list = free.rows ? openExpirations(free.rows) : await expirations(symbol);
     if (!exps?.length) exps = list.slice(0, 1);
     let live = null, liveError = null;
     if (source === 'polygon' || source === 'tradier') {
@@ -264,6 +293,8 @@ export function createGexHandler(dataDir, { log = () => {}, vault = null, fetchI
       if (Math.abs(near2.price - implied.spot) / implied.spot < 0.01) gex.zone = near2.gex >= 0 ? 'positive' : 'negative';
     }
     const out = {
+      // the volume list always comes from Cboe's chain, even when the gamma is from a real-time source
+      flow: optionFlow(all, free.spot || spot, free.at || at), flowInfo: { source: 'cboe', at: free.at || null, delayed: true },
       symbol, spot, at, source: main.source, delayed: main.source === 'cboe', waiting: !live && !!free.waiting, liveError, expirations: list, exps,
       ...gex, near, regime, fut: fut ? { ...fut, atClose: !cs.open } : null, implied, cashOpen: cs.open, closeAt: cs.close || null,
     };
@@ -279,22 +310,26 @@ export function createGexHandler(dataDir, { log = () => {}, vault = null, fetchI
     const list = readJson(f, []).filter((p) => p.t <= now() + 30 * 60e3); // (points saved with a wrong clock)
     const last = list[list.length - 1];
     if (last && r.at - last.t < 10 * 60e3) list.pop();
-    list.push({ t: r.at, spot: r.spot, callWall: r.callWall, putWall: r.putWall, flip: r.flip, total: r.total, zone: r.zone, ratio: r.fut?.ratio ?? null, exp: r.exps[0] });
+    // net GEX by strike near the price, kept small, so charts can draw GEX over time (a heatmap) and in replays
+    const g = (r.strikes || []).filter((s) => Math.abs(s.strike / r.spot - 1) <= 0.04 && s.net).map((s) => [s.strike, Math.round(s.net)]);
+    list.push({ t: r.at, spot: r.spot, callWall: r.callWall, putWall: r.putWall, flip: r.flip, total: r.total, zone: r.zone, ratio: r.fut?.ratio ?? null, exp: r.exps[0], g });
     try { writeJson(f, list); } catch (e) { log('[gex] could not save levels', e.message); }
   }
-  function levelsFor(futRoot, date) {
+  function levelsFor(futRoot, date, source = null) {
     const symbol = INDEX_OF_FUT[futRoot];
     if (!symbol) return [];
     const etfFallback = { SPX: 'SPY', NDX: 'QQQ', RUT: 'IWM' }[symbol];
-    let list = readJson(levelFile(symbol, date), []);
-    if (!list.length && etfFallback) list = readJson(levelFile(etfFallback, date), []);
+    // Explicit chart sources must match the profile. Keep the legacy fallback for journal callers.
+    let list = source === 'etf' ? [] : readJson(levelFile(symbol, date), []), of = symbol;
+    if (!list.length && etfFallback && source !== 'index') { list = readJson(levelFile(etfFallback, date), []); of = etfFallback; }
     // into futures prices: each point's own ratio, else the day's nearest one known
     const known = list.filter((p) => p.ratio > 0);
     return list.map((p) => {
       const ratio = p.ratio > 0 ? p.ratio : known.reduce((a, q) => (a == null || Math.abs(q.t - p.t) < Math.abs(a.t - p.t) ? q : a), null)?.ratio;
       if (!ratio) return null;
       const x = (v) => (v == null ? null : Math.round(v * ratio * 4) / 4);
-      return { t: p.t, spot: x(p.spot), callWall: x(p.callWall), putWall: x(p.putWall), flip: x(p.flip), zone: p.zone };
+      return { t: p.t, of, spot: x(p.spot), callWall: x(p.callWall), putWall: x(p.putWall), flip: x(p.flip), zone: p.zone,
+        g: Array.isArray(p.g) ? p.g.map(([k, v]) => [x(k), v]) : [] };
     }).filter(Boolean);
   }
 
@@ -340,7 +375,7 @@ export function createGexHandler(dataDir, { log = () => {}, vault = null, fetchI
       if (req.method === 'GET' && route === '/levels') {
         const fut = String(u.searchParams.get('fut') || '').toUpperCase(), date = String(u.searchParams.get('date') || '');
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return send(res, 400, { error: 'date?' });
-        return send(res, 200, { fut, date, levels: levelsFor(fut, date) });
+        return send(res, 200, { fut, date, levels: levelsFor(fut, date, u.searchParams.get('source')) });
       }
       if (req.method === 'GET' && route === '/') {
         const exps = (u.searchParams.get('exp') || '').split(',').filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 12);

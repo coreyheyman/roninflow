@@ -123,8 +123,13 @@ async function unixUpdater(fx, { service = true } = {}) {
   const files = { [`/${fx.name}`]: fx.tarball, '/SHA256SUMS.txt': Buffer.from(`${sha(fx.tarball)}  ${fx.name}\n`) };
   const { srv, base } = await fakeGitHub(files);
   const exits = [];
+  // Keep Windows temporary paths usable on disk and compare the executable as a POSIX path.
+  const root = process.platform === 'win32'
+    ? '/' + path.relative(path.parse(fx.app).root, fx.app).split(path.sep).join('/')
+    : fx.app;
+  assert.equal(path.resolve(root), fx.app);
   const up = createUpdater({
-    root: fx.app, version: '1.1.0', newer, platform: 'linux', arch: 'x64', execPath: path.join(fx.app, 'node', 'bin', 'node'),
+    root, version: '1.1.0', newer, platform: 'linux', arch: 'x64', execPath: path.posix.join(root, 'node', 'bin', 'node'),
     env: service ? { TJ_SERVICE: '1' } : {}, getRelease: async () => ({ tag_name: 'v1.2.0', assets: [
       { name: fx.name, browser_download_url: `${base}/${fx.name}` }, { name: 'SHA256SUMS.txt', browser_download_url: `${base}/SHA256SUMS.txt` }] }),
     backup: () => true, downloadOpts: { allowHttp: true }, exit: () => exits.push(1),

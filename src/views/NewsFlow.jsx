@@ -9,7 +9,8 @@ import { useStore } from '../store/store';
 import { useMacro } from '../lib/macro';
 import { NEWS_MARKETS, DRIVERS } from '../lib/newsRules';
 import { Chain, fmtMove, sideOf, timeOf, ago, SRC } from '../components/NewsBits';
-import { fmtDate } from '../lib/stats';
+import { fmtDate, wallClock, homeTimeZone } from '../lib/stats';
+import { homeInstant } from '../lib/lookBack';
 
 const TABS = [
   { id: 'all', label: 'All', test: () => true },
@@ -56,18 +57,23 @@ function Line({ x, kids, market, cfg, onSimilar, byId }) {
   const mv = x.move?.[market];
   const m = NEWS_MARKETS[market];
   const opp = x.opposite && byId[x.opposite.id];
+  const late = x.seen && x.seen - x.t > 10 * 60e3 ? x.seen : null; // reached this journal well after its own time
+  const also = [...new Set(kids.filter((k) => k.repeatOf).map((k) => SRC[k.src] || k.src))].filter((n) => n !== (SRC[x.src] || x.src));
+  const said = x.rules && (x.rules.driver !== x.driver) ? (x.rules.driver ? DRIVERS[x.rules.driver]?.label : 'no clear direction') : null;
   const explain = cfg?.ai?.on ? async () => (await fetch('/api/macro/news/explain', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: x.id, market, ai: true }) }).then((r) => r.json())).text : null;
   return (
     <div className={`nw-line imp${x.importance}`}>
-      <div className="nw-when"><b>{timeOf(x.t)}</b><small>{SRC[x.src] || x.src}</small></div>
+      <div className="nw-when"><b>{timeOf(x.t)}</b><small>{SRC[x.src] || x.src}</small>{late && <small className="warn" title="The feed gave this line an earlier time than when it reached you">seen {timeOf(late)}</small>}</div>
       <div className="nw-body">
         <div className="nw-title">{x.title}</div>
+        {also.length > 0 && <div className="nw-also muted">Also on {also.join(', ')}</div>}
         <div className="nw-meta">
           {x.story !== 'other' && <span className="nw-story">{x.storyTitle}</span>}
-          {x.driver && <button className={`nw-tone ${side}`} onClick={() => setChain((c) => !c)} title="How this moves your market">· {DRIVERS[x.driver].label}</button>}
+          {x.driver && <button className={`nw-tone ${side}`} onClick={() => setChain((c) => !c)} title={x.by === 'ai' ? 'Read by the AI, not part of the headline. Tap for how this usually moves your market' : 'Read by built-in rules, not part of the headline. Tap for how this usually moves your market'}>· {DRIVERS[x.driver].label}</button>}
           {x.impacts?.[market] ? <span className={`nw-moves ${side}`}>{side === 'helps' ? 'Helps' : 'Hurts'} {m.short}</span> : null}
           {mv && <span className={`nw-react ${mv.chg > 0 ? 'pos' : mv.chg < 0 ? 'neg' : 'muted'}`}>{fmtMove(market, mv.chg)} <span className="muted">· 15m</span></span>}
-          {x.by === 'ai' && <span className="nw-ai-tag" title="Read by your Trading Coach’s AI">AI</span>}
+          {x.by === 'ai' && <span className="nw-ai-tag" title="Your Trading Coach’s AI chose the tone, story and importance. The headline is the source’s own">AI read</span>}
+          {said && <span className="muted" title="What the built-in rules made of the same line">rules said: {said}</span>}
           <span className="grow" />
           {x.driver && <button className="nw-link" onClick={() => onSimilar(x)}><History size={13} /> Similar news</button>}
           {x.link && <a className="nw-link" href={x.link} target="_blank" rel="noreferrer">Source</a>}
@@ -92,7 +98,9 @@ export default function NewsFlow() {
   const [story, setStory] = useState(null);
   const [similar, setSimilar] = useState(null);
   const [cfg, setCfg] = useState(null);
-  const { data, error, loading, reload } = useMacro('/api/macro/news/flow?hours=24', { poll: 60e3 });
+  const [back, setBack] = useState(''); // “YYYY-MM-DDTHH:mm” in your time zone: the news as it stood then
+  const at = back ? homeInstant(back) : null;
+  const { data, error, loading, reload } = useMacro(`/api/macro/news/flow?hours=24${at ? `&at=${at}` : ''}`, { poll: at ? 0 : 60e3 });
   useEffect(() => { fetch('/api/macro/news/config').then((r) => r.json()).then(setCfg).catch(() => {}); }, []);
   const markets = data?.markets || [];
   const market = markets.includes(s.newsMarket) ? s.newsMarket : markets[0] || 'ES';
@@ -117,15 +125,18 @@ export default function NewsFlow() {
       <div className="toolbar" style={{ marginBottom: 12 }}>
         <div className="row gap6 wrap">{TABS.map((t) => <button key={t.id} className={`chip ${tab === t.id ? 'on' : ''}`} onClick={() => setTab(t.id)}>{t.label}</button>)}</div>
         <div className="grow" />
+        <label className="row gap6 muted" style={{ fontSize: 12.5 }} title={`Only what had reached this journal by then (${homeTimeZone()})`}>Look back to <input className="input nw-back" type="datetime-local" value={back} max={wallClock(new Date()).slice(0, 16)} onChange={(e) => setBack(e.target.value)} /></label>
+        {back && <button className="btn sm" onClick={() => setBack('')}>Now</button>}
         <span className="muted" style={{ fontSize: 12.5 }}>Traced to</span>
         <div className="row gap6 wrap">{markets.map((m) => <button key={m} className={`chip ${market === m ? 'on' : ''}`} onClick={() => setSetting('newsMarket', m)} title={NEWS_MARKETS[m]?.label}>{m}</button>)}</div>
         <button className="icon-btn" onClick={() => reload(true)} title="Refresh"><RefreshCw size={16} className={loading ? 'spin' : ''} /></button>
       </div>
       {error && <div className="ec-warn">{error}</div>}
+      {at && data?.at && <div className="ec-warn nw-backnote">The 24 hours up to {fmtDate(back.slice(0, 10))}, {timeOf(at)}. Lines that reached this journal later are left out{data.items.length && !data.items.some((x) => x.seen) ? '. Arrival times weren’t kept yet on this day, so each line shows at its own time' : ''}{data.from && back.slice(0, 10) < data.from ? `. Headlines are kept for 90 days, and yours start on ${fmtDate(data.from)}` : ''}.</div>}
       <div className="nw-grid">
         <div className="card nw-list">
           {loading && !data ? <div className="ec-empty">Loading the news…</div> : !top.length ? (
-            <div className="ec-empty">{items.length ? 'No lines in this view.' : 'No headlines yet. The journal checks its news feeds every minute or two — the first ones arrive shortly after it starts.'}</div>
+            <div className="ec-empty">{at ? 'No headlines kept from then.' : items.length ? 'No lines in this view.' : 'No headlines yet. The journal checks its news feeds every minute or two — the first ones arrive shortly after it starts.'}</div>
           ) : top.map((x) => <Line key={x.id} x={x} kids={kids[x.id] || []} market={market} cfg={cfg} onSimilar={setSimilar} byId={byId} />)}
         </div>
         <div className="nw-side">
@@ -135,13 +146,13 @@ export default function NewsFlow() {
             {!stories.length && <div className="muted" style={{ fontSize: 13 }}>None yet.</div>}
             {stories.map((st) => (
               <button key={st.key} className={`nw-st ${story === st.key ? 'on' : ''}`} onClick={() => setStory(story === st.key ? null : st.key)}>
-                <span className="grow"><b>{st.title}</b><small>{st.n} line{st.n === 1 ? '' : 's'} · {ago(st.last)}</small></span>
+                <span className="grow"><b>{st.title}</b><small>{st.n} headline{st.n === 1 ? '' : 's'} · {at ? `last ${timeOf(st.last)}` : ago(st.last)}</small></span>
                 {st.driver && <span className={`nw-tone ${sideOf({ impacts: { [market]: (DRIVERS[st.driver]?.fx[NEWS_MARKETS[market]?.cls]) || 0 } }, market)}`}>{st.tone}</span>}
               </button>
             ))}
           </div>
           <div className="card card-pad nw-help muted">
-            Tap a <b>coloured word</b> to see how that kind of news usually moves {NEWS_MARKETS[market]?.short} — <span className="pos">green</span> helps it, <span className="neg">red</span> hurts it. The move after each line is measured from your platform’s prices (or Yahoo’s).
+            Tap a <b>coloured word</b> to see how that kind of news usually moves {NEWS_MARKETS[market]?.short} — <span className="pos">green</span> helps it, <span className="neg">red</span> hurts it. The move after each line is measured from your platform’s prices (or Yahoo’s). The headline is the source’s; its tone, story and market effect are a reading of it.
             {cfg?.ai && !cfg.ai.on && <> Lines are read by built-in rules; switch on AI on the <a href="#/macro/agents">News Agents</a> page for a smarter read.</>}
           </div>
         </div>
