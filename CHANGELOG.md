@@ -2,10 +2,37 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
-## Unreleased
+## 2.6.0
 
 **Statistics**
 - **Breakeven range:** Settings → General → Breakeven range. A trade that closes within the amount you set either side of zero, after fees, counts as breakeven instead of a small win or loss. Win rate, win and loss counts and averages, the calendar's day and week colors, the results filter, trade rows and the coach all follow it. Your P&L doesn't change. It starts at 0, so nothing changes until you set it.
+- **Count a trade on:** Settings → General. Statistics and the calendar can put a trade on the day it closed (as before), the day it opened, or its futures session (from 6 PM New York, so a Sunday-evening trade counts for Monday). Prop firm rules and payouts always use the day it closed.
+- **Ronin Score weights:** set your own weights for the six parts, shared by every dashboard and strategy so scores stay comparable. A strategy's score is marked while it has too few trades to lean on.
+- **Totals you can check:** a total that includes records still needing attention says so, with a link to them.
+
+**Journal and review**
+- **Review one by one:** step through a day's or a filter's trades, each opening where the last left off.
+- **Before and after:** the chart before a trade sits beside the chart after it. Screenshots can move between a trade and its diary day, drawings included.
+- **Rolled positions:** the half of a position moved to the next contract month links to the other half. Both stay separate trades.
+- **Fees:** each trade shows where its fees came from.
+- **Trades in other currencies:** results recorded in another currency are converted to US dollars at the European Central Bank rate for the day they closed. The original figures are kept on the trade, and trades already in the journal can be converted afterwards.
+- **Notebook history:** earlier versions of a note are kept, so you can read one and go back to it.
+
+**Accounts and payouts**
+- **Payout rules:** enter your firm's payout rules for an account (and reuse them for its other accounts) to see what each still needs before a payout. None are filled in for you, because firms change them often.
+- **Balance drops:** a fall in an account's balance that its trades don't explain is listed, matched to a payout when one explains it.
+- **Live sync:** a missing opening fill is completed from the position the broker showed just before, but only when it matches exactly.
+
+**Markets and backtesting**
+- **Correlation Matrix:** make your own named lists of daily series, beside the built-in majors.
+- **Comparator and strategies:** see where a strategy earns and loses by the day's market condition, and with or without an edge blocker.
+- **Tick replay and backtests:** whole backtests can run through recorded trades beside the bar results, using the journal's saved ticks or RoninFlowX's history. Prices are never estimated from bars.
+- **Chart assistant:** shows exactly what would be sent to your AI provider before sending.
+
+**Language**
+- Dates, times and numbers follow your language, or a number style you pick.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall.
 
 ## 2.5.0
 Everything RoninFlowX's built-in journal gained since 2.4.1, now in RoninFlow too.
