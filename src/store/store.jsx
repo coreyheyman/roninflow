@@ -8,7 +8,7 @@ import { reviewPart, shareTargets, linkedTrades, backfillReviews } from '../lib/
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { initialState } from '../data/seed';
 import { DEMO_ACCOUNT, demoTrades } from '../data/demo';
-import { uid, computePnl, setCurrency, setDayBasis, setHomeTimeZone, todayKey } from '../lib/stats';
+import { uid, computePnl, setCurrency, setDayBasis, setBreakeven, setHomeTimeZone, todayKey } from '../lib/stats';
 import { setLanguage } from '../lib/i18n';
 import { applyAtasBatch, groupAtasTrades } from '../lib/atasSync';
 import { applyTheme, findTheme } from '../lib/themes';
@@ -101,6 +101,7 @@ export function StoreProvider({ children }) {
   stateRef.current = state;
   setCurrency(state.settings.currency); // display currency for every formatter rendered below
   setDayBasis(state.settings.dayBasis); // which day a trade counts for
+  setBreakeven(state.settings.breakeven); // how close to zero counts as breakeven
   setHomeTimeZone(state.settings.timeZone); // instants → wall-clock time in your time zone
   useEffect(() => { setLanguage(state.settings.language || 'en', state.settings.numberStyle || 'lang'); }, [state.settings.language, state.settings.numberStyle]);
 
@@ -337,7 +338,7 @@ export function StoreProvider({ children }) {
       setPositionGrouping: (on) => update((s) => ({ ...s, trades: groupAtasTrades(s.trades, on), settings: { ...s.settings, sync: { ...s.settings.sync, groupPositions: on } } })),
       setSync: (patch) => update((s) => ({ ...s, settings: { ...s.settings, sync: { ...s.settings.sync, ...(typeof patch === 'function' ? patch(s.settings.sync) : patch) } } })),
       // in a shared journal, how things are shown (account picked, chart style…) can change for the viewer, unsaved
-      setSetting: (k, v) => (IS_VIEWER && VIEW_PREFS.has(k) ? setState : update)((s) => ({ ...s, ...(k === 'dayBasis' ? { trades: [...s.trades] } : {}), settings: { ...s.settings, [k]: typeof v === 'function' ? v(s.settings[k]) : v } })), // a new list, so every statistic is worked out again
+      setSetting: (k, v) => (IS_VIEWER && VIEW_PREFS.has(k) ? setState : update)((s) => ({ ...s, ...(k === 'dayBasis' || k === 'breakeven' ? { trades: [...s.trades] } : {}), settings: { ...s.settings, [k]: typeof v === 'function' ? v(s.settings[k]) : v } })), // a new list, so every statistic is worked out again
       // trades
       addTrade: (t) => {
         const trade = { id: uid('t'), tags: [], notes: '', rating: 0, reviewed: false, screenshots: [], strategyId: null, ...t };

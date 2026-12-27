@@ -142,7 +142,17 @@ export function fmtCompact(v, opts = {}) {
 export const fmtPct = (v, dp = 1, sign = true) => `${sign && v > 0 ? '+' : ''}${v.toFixed(dp)}%`;
 
 // ---------- trade math ----------
-export const result = (t) => (t.pnl > 0 ? 'win' : t.pnl < 0 ? 'loss' : 'be');
+let beBand = 0;
+/** Settings → Breakeven range: a trade within this many units of the display currency either side of zero counts as breakeven. */
+export const setBreakeven = (v) => { const n = Math.abs(Number(v)); beBand = Number.isFinite(n) ? n : 0; };
+export const breakevenRange = () => beBand;
+/** Win, loss or breakeven, by net P&L and the breakeven range. */
+export const isWin = (t) => conv(Number(t?.pnl) || 0) > beBand;
+export const isLoss = (t) => conv(Number(t?.pnl) || 0) < -beBand;
+export const isBe = (t) => !isWin(t) && !isLoss(t);
+export const result = (t) => (isWin(t) ? 'win' : isLoss(t) ? 'loss' : 'be');
+/** A day's or week's total as the calendar colors it. With no breakeven range a flat day stays green, as before. */
+export const dayOutcome = (net) => { const v = conv(Number(net) || 0); return beBand > 0 && Math.abs(v) <= beBand ? 'be' : v >= 0 ? 'win' : 'loss'; };
 
 export function computePnl({ symbol, direction, entryPrice, exitPrice, qty, fees }) {
   const mult = pointValueOf(symbol);
@@ -180,9 +190,9 @@ export const closeDay = (t) => (dayBasis === 'entry' ? String(t.entry || closedA
 export const sortByClose = (trades) => [...trades].sort((a,b) => closedAt(a).localeCompare(closedAt(b)));
 
 export function summarize(trades) {
-  const wins = trades.filter((t) => t.pnl > 0);
-  const losses = trades.filter((t) => t.pnl < 0);
-  const be = trades.filter((t) => t.pnl === 0);
+  const wins = trades.filter(isWin);
+  const losses = trades.filter(isLoss);
+  const be = trades.filter(isBe);
   const grossProfit = wins.reduce((s, t) => s + t.pnl, 0);
   const grossLoss = -losses.reduce((s, t) => s + t.pnl, 0);
   const net = Math.round(trades.reduce((s, t) => s + t.pnl, 0) * 100) / 100;

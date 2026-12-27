@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, ChevronRight as Chev } from 'lucide-react';
 import { useStore } from '../store/store';
 import { Fit, ScoreBox } from './ui';
-import { MONTHS_LONG, keyOf, fmtMoney, fmtCompact, fmtDuration, startOfCalWeek, toDate } from '../lib/stats';
+import { MONTHS_LONG, keyOf, fmtMoney, fmtCompact, fmtDuration, startOfCalWeek, toDate, dayOutcome } from '../lib/stats';
 import { periodOf } from '../lib/reviews';
 import { useOpenReview } from '../lib/dayPopup';
 
@@ -68,14 +68,14 @@ export function PnlCalendar({ days, onDay, initial, compact = false }) {
                 return (
                   <div
                     key={k}
-                    className={`cal-cell ${out ? 'out' : ''} ${k === today ? 'today' : ''} ${day ? (day.net >= 0 ? 'win' : 'loss') : ''}`}
+                    className={`cal-cell ${out ? 'out' : ''} ${k === today ? 'today' : ''} ${day ? dayOutcome(day.net) : ''}`}
                     onClick={() => !out && onDay?.(k)}
                   >
                     <span className="d">{d.getDate()}</span>
                     {day && (
                       <>
                         {!compact && <span className="sc"><ScoreBox v={day.score} ctx={day} /></span>}
-                        <div className={`pnl ${day.net >= 0 ? 'pos' : 'neg'}`}>
+                        <div className={`pnl ${{ win: 'pos', loss: 'neg', be: 'muted' }[dayOutcome(day.net)]}`}>
                           <Fit className={priv ? 'hidden-val' : ''} short={`${day.net > 0 ? '+' : ''}${fmtCompact(day.net)}`}>{fmtMoney(day.net, { sign: true })}</Fit>
                           <span className={`phone-v ${priv ? 'hidden-val' : ''}`}>{`${day.net > 0 ? '+' : ''}${fmtCompact(day.net)}`}</span>
                         </div>
@@ -89,7 +89,7 @@ export function PnlCalendar({ days, onDay, initial, compact = false }) {
                   </div>
                 );
               })}
-              <div className={`cal-wk wk-link ${wd.length ? (wNet >= 0 ? 'win' : 'loss') : ''}`} title="Open this week’s review" onClick={() => openReview(periodOf('weekly', wk[1]))}>
+              <div className={`cal-wk wk-link ${wd.length ? dayOutcome(wNet) : ''}`} title="Open this week’s review" onClick={() => openReview(periodOf('weekly', wk[1]))}>
                 <div className="row between">W{wi + 1} {wd.length > 0 && !compact && <Chev size={13} className="muted" />}</div>
                 {wd.length > 0 && (
                   <>

@@ -14,7 +14,7 @@ import Gallery from '../components/Gallery';
 import ExecChart from '../components/ExecChart';
 import { CheckInTiming, HeldPanel, MissedPanel, WrittenNote } from '../components/DayRecord';
 import { SessionWizard, PrePanel, PostPanel, BlockerStrip, PlaybookSettings, MOODS, useRisk } from '../components/Playbook';
-import { groupByDay, inRange, fmtDate, fmtTime24, fmtTime12, pfText, todayKey, fmtHold, holdSeconds, fmtMoney, money0, fmtDuration, toDate, WEEKDAYS, currentTradingDay } from '../lib/stats';
+import { groupByDay, inRange, fmtDate, fmtTime24, fmtTime12, pfText, todayKey, fmtHold, holdSeconds, fmtMoney, money0, fmtDuration, toDate, WEEKDAYS, currentTradingDay, result } from '../lib/stats';
 import { lastTomorrowNote, playbookOf } from '../lib/playbook';
 import CoachReview from '../components/CoachReview';
 import { askCoachAboutImage } from '../lib/askCoach';
@@ -367,7 +367,7 @@ function DayPage({ date, embedded = false, onDate, onClose }) {
                 <thead><tr>{['Time', 'Pair', 'Side', 'Hold', 'Edge blockers', 'Net P&L'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
                 <tbody>
                   {d.trades.map((t) => (
-                    <tr key={t.id} className={`r-${t.pnl > 0 ? 'win' : t.pnl < 0 ? 'loss' : 'be'}`} onClick={() => setOpen(t)}>
+                    <tr key={t.id} className={`r-${result(t)}`} onClick={() => setOpen(t)}>
                       <td>{fmtTime12(t.entry)}</td><td>{t.symbol}</td><td><span className={`dir ${t.direction}`}>{t.direction}</span>{t.qty > 1 && <span className="qty-x" title={t.fills?.length > 1 ? `${t.qty} contracts over ${t.fills.length} fills` : `${t.qty} contracts`}>×{t.qty}</span>}</td>
                       <td className="muted">{fmtHold(holdSeconds(t))}</td>
                       <td>{t.blockers?.length ? <span className="row gap4 wrap">{t.blockers.map((b) => <span key={b} className="blk-tag">{b}</span>)}</span> : <span className="muted2">—</span>}</td>

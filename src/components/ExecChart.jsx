@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, RefreshCw, Palette, Check, ChevronDown, Expand } from 'lucide-react';
 import { lazy, Suspense } from 'react';
 import { useStore } from '../store/store';
-import { todayKey, fmtMoney, fmtTime12 } from '../lib/stats';
+import { todayKey, fmtMoney, fmtTime12, isWin } from '../lib/stats';
 import { Modal, ModalHead, Popover } from './ui';
 import { ColorRow } from './ThemeStudio';
 import { IS_DEMO, DEMO_CHART_LIB } from '../lib/demoMode';
@@ -400,7 +400,7 @@ export default function ExecChart({ date: dateProp, trades: tradesProp, onOpenTr
 
   if (!symbols.length) return null;
   const old = rec.status === 'ok' && rec.interval && rec.interval !== '1m';
-  const wins = symTrades.filter((t) => t.pnl > 0).length;
+  const wins = symTrades.filter(isWin).length;
   const net = symTrades.reduce((s, t) => s + (Number(t.pnl) || 0), 0);
 
   return (

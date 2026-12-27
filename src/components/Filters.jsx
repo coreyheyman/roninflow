@@ -1,6 +1,7 @@
 import { Funnel } from 'lucide-react';
 import { useStore } from '../store/store';
 import { Popover } from './ui';
+import { result } from '../lib/stats';
 
 export const EMPTY_FILTERS = { symbol: '', direction: '', result: '', tag: '', strategy: '' };
 
@@ -8,7 +9,7 @@ export function applyFilters(trades, f) {
   return trades.filter((t) =>
     (!f.symbol || t.symbol === f.symbol) &&
     (!f.direction || t.direction === f.direction) &&
-    (!f.result || (f.result === 'win' ? t.pnl > 0 : f.result === 'loss' ? t.pnl < 0 : t.pnl === 0)) &&
+    (!f.result || result(t) === f.result) &&
     (!f.tag || (t.tags || []).includes(f.tag)) &&
     (!f.strategy || (f.strategy === 'none' ? !t.strategyId : t.strategyId === f.strategy)),
   );

@@ -1,6 +1,7 @@
 // Daily diary mental-state analytics: mood (pre/post), sleep, focus, and execution vs. trading performance.
 import { groupByDay, inRange, toDate } from './stats.js';
 import { checkedInFirst } from './diaryRecord.js';
+import { isWin, isLoss } from './stats';
 
 /** Fewer days than this on either side, and a difference between them says little. */
 export const ENOUGH_DAYS = 15;
@@ -103,8 +104,8 @@ export function moodBreakdown(trades, diary = {}, factorKey = 'mood') {
       b.trades += 1;
       loggedTrades += 1;
       b.net += t.pnl;
-      if (t.pnl > 0) { b.wins += 1; b.grossWin += t.pnl; }
-      else if (t.pnl < 0) b.grossLoss += -t.pnl;
+      if (isWin(t)) { b.wins += 1; b.grossWin += t.pnl; }
+      else if (isLoss(t)) b.grossLoss += -t.pnl;
       const blks = Array.isArray(t.blockers) ? t.blockers.length : 0;
       if (blks > 0) { b.flaggedTrades += 1; b.blockers += blks; }
     }

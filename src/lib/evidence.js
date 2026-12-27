@@ -2,6 +2,7 @@
 // how sure it can be, and one thing to do next whose result is measured afterwards. Everything is worked out
 // here from the journal. No AI provider sees it.
 import { symbolRoot } from './linkedTrades.js';
+import { isLoss } from './stats';
 
 const COPY_SECONDS = 5; // copies land on follower accounts within moments of each other
 const QUICK_SECONDS = 120;
@@ -36,8 +37,8 @@ export function decisions(trades) {
     for (let j = i - 1; j >= 0 && day(out[j].entry) === day(d.entry); j--) if (time(out[j].exit) <= d.at) before.push(out[j]);
     before.sort((a, b) => b.exit.localeCompare(a.exit));
     last = before[0] || null;
-    for (const b of before) { if (b.pnl < 0) losses++; else break; }
-    d.sinceLoss = last && last.pnl < 0 ? (d.at - time(last.exit)) / 1000 : Infinity;
+    for (const b of before) { if (isLoss(b)) losses++; else break; }
+    d.sinceLoss = last && isLoss(last) ? (d.at - time(last.exit)) / 1000 : Infinity;
     d.streak = losses;
     d.nth = (perDay.get(day(d.entry)) || 0) + 1;
     perDay.set(day(d.entry), d.nth);

@@ -348,7 +348,8 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size
 .cal-cell.out .d { color: var(--muted-2); }
 .cal-cell.win { background: linear-gradient(180deg, color-mix(in srgb, var(--pos-strong) 20%, transparent), color-mix(in srgb, var(--pos-strong) 8%, transparent)); cursor: pointer; }
 .cal-cell.loss { background: linear-gradient(180deg, color-mix(in srgb, var(--neg) 14%, transparent), color-mix(in srgb, var(--neg) 5%, transparent)); cursor: pointer; }
-.cal-cell.win:hover, .cal-cell.loss:hover { filter: brightness(1.2); }
+.cal-cell.be { background: color-mix(in srgb, var(--muted-2) 14%, transparent); cursor: pointer; }
+.cal-cell.win:hover, .cal-cell.loss:hover, .cal-cell.be:hover { filter: brightness(1.2); }
 .cal-cell.today, .rv-day.today { box-shadow: inset 0 0 0 1.5px var(--primary); }
 .cal-cell.today .d { color: var(--host-accent-text, var(--primary)); font-weight: 700; }
 .cal-cell .pnl { white-space: nowrap; font-size: clamp(13px, 1.15vw, 20px); font-weight: 500; margin-top: auto; letter-spacing: -0.02em; }
@@ -359,6 +360,7 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size
 .cal-wk { padding: 12px; border-bottom: 1px solid var(--border); background: var(--card); font-size: 12.5px; font-weight: 600; display: flex; flex-direction: column; }
 .cal-wk.win { box-shadow: inset 2px 0 0 var(--pos-strong); background: linear-gradient(180deg, color-mix(in srgb, var(--pos-strong) 18%, transparent), color-mix(in srgb, var(--pos-strong) 5%, transparent)); }
 .cal-wk.loss { box-shadow: inset 2px 0 0 var(--neg-strong); background: linear-gradient(180deg, color-mix(in srgb, var(--neg) 12%, transparent), color-mix(in srgb, var(--neg) 4%, transparent)); }
+.cal-wk.be { box-shadow: inset 2px 0 0 var(--muted-2); }
 
 /* ---------------- diary ---------------- */
 .hero {

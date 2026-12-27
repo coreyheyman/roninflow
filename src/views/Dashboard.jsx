@@ -22,7 +22,7 @@ import { CATEGORIES, WIDGETS, dashboardList, freeName, layoutFor, optionOf, pres
 import { IS_RFX, RFX_DASH_KEY } from '../lib/rfxHost';
 import {
   summarize, equityCurve, inRange, mostTraded, fmtShortDate, fmtDate, fmtTime12, fmtTime24, fmtHold, pfText, groupByDay, sortByEntry, pctChange,
-  WEEKDAYS, toDate, fmtMoney, keyOf, sortByClose, money0, perfRatio, maxDrawdown, romad, ratioText, holdSeconds, datePresets, todayKey, closeDay,
+  WEEKDAYS, toDate, fmtMoney, keyOf, sortByClose, money0, perfRatio, maxDrawdown, romad, ratioText, holdSeconds, datePresets, todayKey, closeDay, isWin, result
 } from '../lib/stats';
 
 function previousRange(range, allTrades) {
@@ -533,7 +533,7 @@ function Breakdown({ item, c }) {
   }, [trades, item.id, state.strategies]);
   const rows = groups.map(({ label, list }) => {
     const pnl = list.reduce((a, t) => a + t.pnl, 0);
-    const wr = (list.filter((t) => t.pnl > 0).length / list.length) * 100;
+    const wr = (list.filter(isWin).length / list.length) * 100;
     return { label, value: metric === 'winRate' ? wr : metric === 'count' ? list.length : pnl, extra: metric === 'count' ? `${Math.round(wr)}%` : `${list.length} trade${list.length === 1 ? '' : 's'}` };
   });
   const bars = metric === 'winRate' ? <HBars rows={rows} fmt={(v) => `${v.toFixed(0)}%`} mid={50} oneSided /> : metric === 'count' ? <HBars rows={rows} fmt={(v) => String(v)} mid={null} oneSided /> : <HBars rows={rows} />;
@@ -572,7 +572,7 @@ function CrossAnalysis({ item, c }) {
       if (!by.has(t.symbol)) by.set(t.symbol, { symbol: t.symbol, n: 0, cells: cols.map(() => ({ pnl: 0, n: 0, wins: 0 })) });
       const r = by.get(t.symbol);
       const cell = r.cells[of(toDate(closeDay(t)))];
-      cell.pnl += t.pnl; cell.n += 1; if (t.pnl > 0) cell.wins += 1; r.n += 1;
+      cell.pnl += t.pnl; cell.n += 1; if (isWin(t)) cell.wins += 1; r.n += 1;
     }
     return [...by.values()].sort((a, b) => b.n - a.n);
   }, [trades, period]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -663,7 +663,7 @@ function Recent({ trades, onOpen, priv }) {
 }
 
 function LongShort({ trades }) {
-  const side = (d) => { const l = trades.filter((t) => t.direction === d); return { n: l.length, pnl: l.reduce((a, t) => a + t.pnl, 0), wr: l.length ? (l.filter((t) => t.pnl > 0).length / l.length) * 100 : 0 }; };
+  const side = (d) => { const l = trades.filter((t) => t.direction === d); return { n: l.length, pnl: l.reduce((a, t) => a + t.pnl, 0), wr: l.length ? (l.filter(isWin).length / l.length) * 100 : 0 }; };
   const L = side('Long'), S = side('Short');
   const tot = L.n + S.n || 1;
   const Col = ({ label, v, cls }) => (
@@ -800,7 +800,7 @@ function StreaksPanel({ trades }) {
           <div>
             <div className="stk-h" style={{ marginBottom: 8 }}>Last {last.length} trades</div>
             <div className="stk-strip">
-              {last.map((x) => <i key={x.id} className={x.pnl > 0 ? 'w' : x.pnl < 0 ? 'l' : 'b'} title={`${fmtDate(x.entry)} ${fmtTime12(x.entry)} · ${x.symbol} · ${fmtMoney(x.pnl, { sign: true })}`} />)}
+              {last.map((x) => <i key={x.id} className={{ win: 'w', loss: 'l', be: 'b' }[result(x)]} title={`${fmtDate(x.entry)} ${fmtTime12(x.entry)} · ${x.symbol} · ${fmtMoney(x.pnl, { sign: true })}`} />)}
             </div>
           </div>
         )}

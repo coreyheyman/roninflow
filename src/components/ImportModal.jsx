@@ -4,7 +4,7 @@ import { useStore, navigate } from '../store/store';
 import { Modal, ModalHead, Money, useToast } from './ui';
 import { CONNECTORS } from '../lib/connectors';
 import { readFile, detect, convert, MODES, fingerprint, guessInitial, detectAtasWorkbook, convertAtas, standardOffset, toNumber } from '../lib/importers';
-import { fmtDate, fmtTime12, fmtMoney } from '../lib/stats';
+import { fmtDate, fmtTime12, fmtMoney, result } from '../lib/stats';
 import { GapText, OpeningForm, openedBefore } from './FillGaps';
 import { ShotPicker } from './ShotUpload';
 import { fetchRates, toDollars } from '../lib/fx';
@@ -457,7 +457,7 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
                 <thead><tr>{['Account', 'Date', 'Entry', 'Exit', 'Pair', 'Side', 'Qty', 'Entry px', 'Exit px', 'Fees', 'Net P&L'].map((h) => <th key={h} style={{ height: 38 }}>{h}</th>)}</tr></thead>
                 <tbody>
                   {[...ready].reverse().slice(0, 50).map((t, i) => (
-                    <tr key={i} className={t.pnl > 0 ? 'r-win' : t.pnl < 0 ? 'r-loss' : 'r-be'} style={{ cursor: 'default' }}>
+                    <tr key={i} className={`r-${result(t)}`} style={{ cursor: 'default' }}>
                       <td style={{ height: 40 }} className="muted truncate" title={t.accountRaw}>{t.accountRaw.length > 16 ? `…${t.accountRaw.slice(-12)}` : t.accountRaw}</td>
                       <td>{fmtDate(t.entry)}</td><td>{fmtTime12(t.entry)}</td><td>{fmtTime12(t.exit)}</td>
                       <td>{t.symbol}</td><td><span className={`dir ${t.direction}`}>{t.direction}</span></td><td>{t.qty}</td>

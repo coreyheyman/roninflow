@@ -7,7 +7,7 @@ import { useStore, navigate, useAccountTrades } from '../store/store';
 import { PlaybookSettings } from '../components/Playbook';
 import { GroupStatsModal, GroupStats, regimeNotes } from './Review';
 import { playbookOf, regimeStats, regimeGroups, tradeBlockers } from '../lib/playbook';
-import { groupByDay, keyOf } from '../lib/stats';
+import { groupByDay, keyOf, result } from '../lib/stats';
 import { Seg, Modal, Popover, Money, Confirm, useToast, fileToDataUrl, CloseX } from '../components/ui';
 import { PnlChart } from '../components/Charts';
 import { TradeDrawer } from '../components/TradeForms';
@@ -550,7 +550,7 @@ function StrategyDetail({ id }) {
           <table className="tbl">
             <thead><tr>{['Date', 'Time', 'Pair', 'Side', 'Net P&L'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
             <tbody>{sortByEntry(trades).map((t) => (
-              <tr key={t.id} className={t.pnl >= 0 ? 'r-win' : 'r-loss'} onClick={() => setOpenT(t)}>
+              <tr key={t.id} className={`r-${result(t)}`} onClick={() => setOpenT(t)}>
                 <td>{fmtDate(t.entry)}</td><td>{fmtTime12(t.entry)}</td><td>{t.symbol}</td><td><span className={`dir ${t.direction}`}>{t.direction}</span></td><td><Money v={t.pnl} colored /></td>
               </tr>
             ))}</tbody>

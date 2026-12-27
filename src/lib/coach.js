@@ -4,7 +4,7 @@
 import { chat } from './ai';
 import {
   summarize, groupByDay, sortByEntry, holdSeconds, fmtHold, fmtMoney, fmtDate, fmtTime12, toDate, WEEKDAYS, pfText, mostTraded, equityCurve, MONTHS_LONG, money0,
-  periodMetrics, keyOf, closeDay, closedAt, sortByClose,
+  periodMetrics, keyOf, closeDay, closedAt, sortByClose, isLoss
 } from './stats';
 import { periodOf, shiftPeriod, inPeriod, commitmentField, reviewPrompts } from './reviews';
 import { playbookOf } from './playbook';
@@ -56,7 +56,7 @@ function revengeTrades(trades) {
   for (let i = 1; i < s.length; i++) {
     const prev = s[i - 1], cur = s[i];
     const gap = (toDate(cur.entry) - toDate(prev.exit)) / 1000;
-    if (prev.pnl < 0 && gap >= 0 && gap < 120 && cur.entry.slice(0, 10) === prev.entry.slice(0, 10)) out.push({ prev, cur, gap });
+    if (isLoss(prev) && gap >= 0 && gap < 120 && cur.entry.slice(0, 10) === prev.entry.slice(0, 10)) out.push({ prev, cur, gap });
   }
   return out;
 }
@@ -281,7 +281,7 @@ function patternPack(state, trades) {
   for (const list of Object.values(byDay)) {
     list.forEach((t, i) => {
       seq.push({ ...t, _n: i < 3 ? `trade #${i + 1} of day` : 'trade #4+ of day' });
-      if (i > 0) (list[i - 1].pnl < 0 ? afterLoss : afterWin).push(t);
+      if (i > 0) (isLoss(list[i - 1]) ? afterLoss : afterWin).push(t);
     });
     const net = list.reduce((a, t) => a + t.pnl, 0);
     dayCount.push({ n: list.length, net });

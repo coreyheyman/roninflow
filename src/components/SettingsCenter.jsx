@@ -3,7 +3,7 @@ import { Camera, ShieldAlert, Check, Download, RefreshCw, ShieldCheck, Globe, Ca
 import { useStore } from '../store/store';
 import { Modal, ModalHead, Switch, useToast } from './ui';
 import { LANGS } from '../lib/i18n';
-import { fmtDate, fmtTime12 } from '../lib/stats';
+import { fmtDate, fmtTime12, fmtMoney, curSymbol } from '../lib/stats';
 import { useNetStatus } from './NetworkAccess';
 import { IS_DEMO, DOWNLOAD_URL } from '../lib/demoMode';
 import ShotSettings from './ShotSettings';
@@ -86,6 +86,15 @@ function General({ onCurrency, onPlaybook }) {
           {ZONES.map((z) => <option key={z} value={z}>{z.replace(/_/g, ' ')}</option>)}
         </select>
         <span className="muted" style={{ fontSize: 12, marginTop: 6 }}>Trades from live sync, broker connections and imports with a time zone are recorded in this time zone, so session days stay the same on every device.</span>
+      </div>
+      <div className="field">
+        <label className="label" htmlFor="be-range">Breakeven range</label>
+        <div className="row gap8" style={{ alignItems: 'center' }}>
+          <span className="muted">±{curSymbol().trim()}</span>
+          <input id="be-range" className="input" type="number" min="0" step="0.5" style={{ width: 110 }} value={state.settings.breakeven ?? 0}
+            onChange={(e) => setSetting('breakeven', Math.max(0, Number(e.target.value) || 0))} />
+        </div>
+        <span className="muted" style={{ fontSize: 12, marginTop: 6 }}>{Number(state.settings.breakeven) > 0 ? `A trade that closes within ${fmtMoney(Number(state.settings.breakeven), { raw: true })} of zero, after fees, counts as breakeven instead of a win or a loss.` : 'Only a trade that closes at exactly zero counts as breakeven.'} Used by win rate, win and loss counts and averages, the calendar, filters and the coach. Your P&L doesn’t change.</span>
       </div>
       <div className="field">
         <label className="label">Count a trade on</label>

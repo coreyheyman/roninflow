@@ -1,5 +1,6 @@
 // Closed-trade results only. Never filter on whether a session made money.
 const round = n => Math.round(n * 100) / 100;
+import { isWin } from './stats';
 export const sessionDate = day => new Date(day * 86400000).toISOString().slice(0,10);
 const first = s => s.spans[0];
 const end = s => s.spans.at(-1);
@@ -78,7 +79,7 @@ function metrics(run,rows,excluded,extra) {
     const group=regimes[row.kind];
     group.trades++; group.net=round(group.net+t.pnl);
     net=round(net+t.pnl); peak=Math.max(peak,net); dd=Math.max(dd,peak-net);
-    qty+=t.q; fees+=t.fee||0; wins+=Number(t.pnl>0);
+    qty+=t.q; fees+=t.fee||0; wins+=Number(isWin(t));
     secondsHeld+=t.x-t.e;
     while(cursor<spans.length && spans[cursor][1]<=t.e) cursor++;
     for(let j=cursor;j<spans.length && spans[j][0]<t.x;j++)

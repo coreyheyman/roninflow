@@ -2,6 +2,11 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+
+**Statistics**
+- **Breakeven range:** Settings → General → Breakeven range. A trade that closes within the amount you set either side of zero, after fees, counts as breakeven instead of a small win or loss. Win rate, win and loss counts and averages, the calendar's day and week colors, the results filter, trade rows and the coach all follow it. Your P&L doesn't change. It starts at 0, so nothing changes until you set it.
+
 ## 2.5.0
 Everything RoninFlowX's built-in journal gained since 2.4.1, now in RoninFlow too.
 

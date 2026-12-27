@@ -13,7 +13,7 @@ import { importsOf } from '../lib/undoImport';
 import ImportHistory from '../components/ImportHistory';
 import FillGaps from '../components/FillGaps';
 import ReviewQueue from '../components/ReviewQueue';
-import { inRange, sortByEntry, fmtDate, fmtTime12, fmtDateTime, groupByDay, holdSeconds, fmtHold, summarize, pfText } from '../lib/stats';
+import { inRange, sortByEntry, fmtDate, fmtTime12, fmtDateTime, groupByDay, holdSeconds, fmtHold, summarize, pfText, result } from '../lib/stats';
 
 const COLS = [
   { id: 'symbol', label: 'Pair', get: (t) => t.symbol },
@@ -183,7 +183,7 @@ export default function Journal({ sub }) {
             </thead>
             <tbody>
               {shown.map((t) => (
-                <tr key={t.id} className={`r-${t.pnl > 0 ? 'win' : t.pnl < 0 ? 'loss' : 'be'} ${sel.includes(t.id) ? 'sel' : ''}`} onClick={() => setOpen(t)}>
+                <tr key={t.id} className={`r-${result(t)} ${sel.includes(t.id) ? 'sel' : ''}`} onClick={() => setOpen(t)}>
                   <td className="chk" onClick={(e) => e.stopPropagation()}>
                     <input type="checkbox" className="cbx" checked={sel.includes(t.id)} onChange={() => setSel((x) => (x.includes(t.id) ? x.filter((y) => y !== t.id) : [...x, t.id]))} />
                   </td>
