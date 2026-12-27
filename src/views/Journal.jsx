@@ -12,6 +12,7 @@ import { tradeHealth, HEALTH } from '../lib/tradeHealth';
 import { importsOf } from '../lib/undoImport';
 import ImportHistory from '../components/ImportHistory';
 import FillGaps from '../components/FillGaps';
+import ReviewQueue from '../components/ReviewQueue';
 import { inRange, sortByEntry, fmtDate, fmtTime12, fmtDateTime, groupByDay, holdSeconds, fmtHold, summarize, pfText } from '../lib/stats';
 
 const COLS = [
@@ -50,8 +51,9 @@ export default function Journal({ sub }) {
   const [importing, setImporting] = useState(false);
   const [open, setOpen] = useState(null);
   const [confirmDel, setConfirmDel] = useState(false);
-  const [issue, setIssue] = useState('');
+  const [issue, setIssue] = useState(() => { const k = new URLSearchParams(window.location.hash.split('?')[1] || '').get('issue'); return HEALTH[k] ? k : ''; }); // from a total's list of unsettled records
   const [past, setPast] = useState(false);
+  const [queue, setQueue] = useState(false);
   const health = useMemo(() => tradeHealth(all), [all]);
   const issues = useMemo(() => Object.keys(HEALTH).map((k) => [k, all.filter((t) => health.get(t.id)?.includes(k)).length]).filter(([, n]) => n), [all, health]);
 
@@ -110,6 +112,7 @@ export default function Journal({ sub }) {
 
       <ImportHistory open={past} onClose={() => setPast(false)} onUndone={() => setSel([])} />
       <FillGaps />
+      {queue && <ReviewQueue trades={trades} onClose={() => setQueue(false)} />}
 
       {(issues.length > 0 || issue) && (
         <div className="panel" style={{ marginBottom: 16, padding: '12px 20px' }}>
@@ -123,12 +126,13 @@ export default function Journal({ sub }) {
       )}
 
       {isInbox && !issue && (
-        <div className="panel row gap16" style={{ marginBottom: 16, padding: '14px 20px' }}>
+        <div className="panel row gap16 wrap" style={{ marginBottom: 16, padding: '14px 20px' }}>
           <InboxIcon size={18} className="muted" />
           <div className="grow">
             <div style={{ fontWeight: 500 }}>{trades.length ? `${trades.length} trade${trades.length > 1 ? 's' : ''} waiting for review` : 'Inbox zero'}</div>
             <div className="muted" style={{ fontSize: 13 }}>New and synced trades land here. Add tags, a strategy and notes, then mark them reviewed.</div>
           </div>
+          {trades.length > 0 && <button className="btn sm white" data-edit onClick={() => setQueue(true)}>Review one by one</button>}
           {trades.length > 0 && <button className="btn sm" data-edit onClick={() => { trades.forEach((t) => updateTrade(t.id, { reviewed: true })); toast('All trades marked reviewed'); }}><Check size={14} /> Mark all reviewed</button>}
         </div>
       )}

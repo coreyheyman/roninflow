@@ -19,7 +19,7 @@
 // Open interest is published once a day (overnight), so intraday GEX uses the morning's positions — like every GEX tool.
 import fs from 'node:fs';
 import path from 'node:path';
-import { bsGreeks, parseOcc, expiryMs, rowExpiryMs, computeGex, computeVannaCharm, nyDate } from './src/lib/gexMath.js';
+import { bsGreeks, parseOcc, expiryMs, rowExpiryMs, computeGex, volScenarios, computeVannaCharm, nyDate } from './src/lib/gexMath.js';
 import { usMarketDay } from './holidays.js';
 
 export { bsGreeks, parseOcc, expiryMs, computeGex, computeVannaCharm };
@@ -296,7 +296,7 @@ export function createGexHandler(dataDir, { log = () => {}, vault = null, fetchI
       // the volume list always comes from Cboe's chain, even when the gamma is from a real-time source
       flow: optionFlow(all, free.spot || spot, free.at || at), flowInfo: { source: 'cboe', at: free.at || null, delayed: true },
       symbol, spot, at, source: main.source, delayed: main.source === 'cboe', waiting: !live && !!free.waiting, liveError, expirations: list, exps,
-      ...gex, near, regime, fut: fut ? { ...fut, atClose: !cs.open } : null, implied, cashOpen: cs.open, closeAt: cs.close || null,
+      ...gex, vol: volScenarios(main.rows, { spot, now: at, exps }), near, regime, fut: fut ? { ...fut, atClose: !cs.open } : null, implied, cashOpen: cs.open, closeAt: cs.close || null,
     };
     remember(symbol, out);
     return out;

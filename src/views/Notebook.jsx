@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { PanelLeftClose, PanelLeft, Plus, Folder, Trash, Maximize, Minimize, Search, Pencil, FileText } from 'lucide-react';
+import { PanelLeftClose, PanelLeft, Plus, Folder, Trash, Maximize, Minimize, Search, Pencil, FileText, History } from 'lucide-react';
 import { useStore } from '../store/store';
-import { Confirm, useToast } from '../components/ui';
+import { Confirm, Modal, ModalHead, useToast } from '../components/ui';
 import RichText from '../components/RichText';
 import { uid, fmtDate, fmtTime12 } from '../lib/stats';
-
-const strip = (html) => (html || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+import { editNote, restoreVersion, versionBody, versionsOf, plain as strip } from '../lib/noteHistory';
 
 export default function Notebook() {
   const { state, setNotebook } = useStore();
@@ -20,6 +19,8 @@ export default function Notebook() {
   const [renaming, setRenaming] = useState(null);
   const [q, setQ] = useState('');
   const [del, setDel] = useState(null);
+  const [past, setPast] = useState(false);
+  const [seed, setSeed] = useState(0); // the editor only reads the note again when its key changes
   const folderNotes = notes.filter((n) => n.folderId === folderId && (strip(n.body) + ' ' + n.title).toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const note = notes.find((n) => n.id === noteId);
 
@@ -36,7 +37,7 @@ export default function Notebook() {
     setNotebook((nb) => ({ ...nb, notes: [{ id, folderId, title: 'Untitled note', body: '', createdAt: now, updatedAt: now }, ...nb.notes] }));
     setNoteId(id);
   };
-  const patchNote = (patch) => setNotebook((nb) => ({ ...nb, notes: nb.notes.map((n) => (n.id === noteId ? { ...n, ...patch, updatedAt: new Date().toISOString() } : n)) }));
+  const patchNote = (patch) => setNotebook((nb) => ({ ...nb, notes: nb.notes.map((n) => (n.id === noteId ? editNote(n, patch) : n)) }));
 
   return (
     <div className={`nb ${showF ? '' : 'no-f'} ${showN ? '' : 'no-n'} ${full ? 'full' : ''}`}>
@@ -116,6 +117,7 @@ export default function Notebook() {
 
       <div className="nb-editor">
         <div className="row" style={{ justifyContent: 'flex-end', padding: '14px 20px 0', gap: 10 }}>
+          {note?.revs?.length > 0 && <button className="btn xs" onClick={() => setPast(true)} title="See what this note said before, and go back to it"><History size={13} /> Earlier versions</button>}
           {note && <button className="btn xs danger" onClick={() => setDel({ type: 'note', id: note.id, name: note.title })}><Trash size={13} /> Delete</button>}
           <button className="row gap6" style={{ fontSize: 12.5 }} onClick={() => setFull((f) => !f)}>{full ? <Minimize size={15} /> : <Maximize size={15} />} {full ? 'Exit full screen' : 'Full screen'}</button>
         </div>
@@ -123,7 +125,7 @@ export default function Notebook() {
           <div className="col" style={{ flex: 1, minHeight: 0, maxWidth: 900, width: '100%', margin: '0 auto', padding: '10px 20px 20px' }}>
             <input value={note.title} onChange={(e) => patchNote({ title: e.target.value })} placeholder="Untitled note" style={{ background: 'transparent', border: 0, outline: 'none', fontSize: 28, fontWeight: 500, letterSpacing: '-0.03em', padding: '10px 22px 4px' }} />
             <div className="muted" style={{ fontSize: 12, padding: '0 22px 12px' }}>Last edited {fmtDate(note.updatedAt)} at {fmtTime12(note.updatedAt)}</div>
-            <RichText toolbarTop docKey={note.id} value={note.body} onChange={(body) => patchNote({ body })} placeholder="Write your trading notes, ideas, rules… paste screenshots directly." style={{ flex: 1, borderRadius: 'var(--r)', border: '1px solid var(--border)' }} minHeight={400} />
+            <RichText toolbarTop docKey={`${note.id}:${seed}`} value={note.body} onChange={(body) => patchNote({ body })} placeholder="Write your trading notes, ideas, rules… paste screenshots directly." style={{ flex: 1, borderRadius: 'var(--r)', border: '1px solid var(--border)' }} minHeight={400} />
           </div>
         ) : (
           <div className="empty" style={{ flex: 1 }}>
@@ -132,6 +134,10 @@ export default function Notebook() {
           </div>
         )}
       </div>
+      {past && note && <NoteHistory note={note} onClose={() => setPast(false)} onRestore={(id) => {
+        setNotebook((nb) => ({ ...nb, notes: nb.notes.map((n) => (n.id === note.id ? restoreVersion(n, id) : n)) }));
+        setSeed((s) => s + 1); setPast(false); toast('Went back to that version. What it said until now is kept too');
+      }} />}
       <Confirm
         open={!!del}
         title={del?.type === 'folder' ? `Delete folder “${del?.name}”?` : 'Delete note?'}
@@ -150,5 +156,34 @@ export default function Notebook() {
         }}
       />
     </div>
+  );
+}
+
+/** What a note said before: pick a version, read it, go back to it. */
+function NoteHistory({ note, onClose, onRestore }) {
+  const list = versionsOf(note);
+  const [id, setId] = useState(list[0]?.id);
+  const v = list.find((x) => x.id === id) || list[0];
+  return (
+    <Modal open onClose={onClose} width={860}>
+      <ModalHead title="Earlier versions" sub={note.title || 'Untitled note'} onClose={onClose} />
+      <div className="modal-body nb-hist">
+        <div className="nb-hist-list">
+          {list.map((x) => (
+            <button key={x.id} type="button" className={`nb-note ${x.id === v?.id ? 'on' : ''}`} onClick={() => setId(x.id)}>
+              <b style={{ fontWeight: 500 }}>{fmtDate(x.at)}, {fmtTime12(x.at)}</b>
+              <div className="muted truncate" style={{ fontSize: 12.5, marginTop: 4 }}>{strip(x.body) || 'No text'}</div>
+            </button>
+          ))}
+        </div>
+        {v && <div className="nb-hist-text"><b style={{ fontSize: 17, fontWeight: 500 }}>{v.title || 'Untitled note'}</b><div className="rte" style={{ padding: '10px 0 0', minHeight: 0 }} dangerouslySetInnerHTML={{ __html: versionBody(note, v) }} /></div>}
+      </div>
+      <div className="modal-foot">
+        <span className="muted" style={{ fontSize: 12.5 }}>A version is kept when you come back to a note, every half hour while you write, and before a big deletion. The newest 30 stay.</span>
+        <div className="grow" />
+        <button className="btn" onClick={onClose}>Close</button>
+        <button className="btn white" disabled={!v} onClick={() => onRestore(v.id)}><History size={14} /> Go back to this</button>
+      </div>
+    </Modal>
   );
 }

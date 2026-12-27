@@ -155,7 +155,7 @@ function SessionDetail({ id }) {
   const live = strat ? state.trades.filter((t) => t.strategyId === strat.id) : [];
   const play = (date) => { if (date && date !== s.date) patch({ date }); setPlaying(true); try { window.history.replaceState(null, '', `#/backtest/${id}`); } catch { /* */ } };
   const dayTrades = trades.filter((t) => String(t.entry).slice(0, 10) === s.date);
-  const r = trades.length ? roninScore(trades, Number(s.balance) || 50000) : null;
+  const r = trades.length ? roninScore(trades, Number(s.balance) || 50000, state.settings.scoreWeights) : null;
   return (
     <div className="page">
       <div className="row gap12 wrap" style={{ marginBottom: 18 }}>
@@ -258,6 +258,8 @@ function Compare({ bt, live, name }) {
 const PERIODS = [{ value: 30, label: '30 days' }, { value: 90, label: '90 days' }, { value: 365, label: '1 year' }, { value: 100000, label: 'All time' }];
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 
+const LIMIT_RULES = ['maxTrades', 'maxLosses', 'dayLoss', 'dayTarget', 'maxDrop'];
+
 function WhatIf() {
   const { state, setSetting } = useStore();
   const all = useAccountTrades();
@@ -265,14 +267,18 @@ function WhatIf() {
   const setRules = (p) => setSetting('whatIf', { ...rules, ...p });
   const [period, setPeriod] = useState(90);
   const [showRemoved, setShowRemoved] = useState(false);
+  const [openLock, setOpenLock] = useState(null);
   const trades = useMemo(() => { const from = period >= 100000 ? '' : keyOf(new Date(Date.now() - period * 86400e3)); return all.filter((t) => closeDay(t) >= from); }, [all, period]);
   const res = useMemo(() => runWhatIf(trades, rules, { blockersOf: tradeBlockers }), [trades, JSON.stringify(rules)]); // eslint-disable-line react-hooks/exhaustive-deps
   const on = activeRules(rules);
+  const hit = res.locks.filter((l) => l.blocked.length);
+  const blockedPnl = hit.reduce((sum, l) => sum + l.blocked.reduce((a, t) => a + t.pnl, 0), 0);
+  const reached = (l) => (l.rule === 'maxTrades' ? `${l.reached} trades` : l.rule === 'maxLosses' ? `${l.reached} losing trades` : l.rule === 'maxDrop' ? `${m$(l.reached)} below the high` : `${m$(l.reached)} on the day`);
   const acct = state.accounts.find((a) => a.id === state.settings.account);
   const initial = Number(acct?.initial) || state.accounts.filter((a) => all.some((t) => t.accountId === a.id)).reduce((sum, x) => sum + (Number(x.initial) || 0), 0) || 50000;
   const A = summarize(trades), B = summarize(res.kept);
   const ddA = maxDrawdown(trades), ddB = maxDrawdown(res.kept);
-  const rA = roninScore(trades, initial), rB = roninScore(res.kept, initial);
+  const rA = roninScore(trades, initial, state.settings.scoreWeights), rB = roninScore(res.kept, initial, state.settings.scoreWeights);
   const symbols = useMemo(() => [...new Set(trades.map((t) => rootOf(t.symbol)))].sort(), [trades]);
   const tags = useMemo(() => [...new Set(trades.flatMap((t) => t.tags || []))].sort(), [trades]);
   const strategies = useMemo(() => [...state.strategies.filter((s) => trades.some((t) => t.strategyId === s.id)).map((s) => [s.id, s.name]), ...(trades.some((t) => !t.strategyId || !state.strategies.some((s) => s.id === t.strategyId)) ? [['__none', 'No strategy']] : [])], [trades, state.strategies]);
@@ -314,9 +320,11 @@ function WhatIf() {
           <div className="wi-line row gap8"><span className="grow">Stop after this many losing trades</span>{numIn('maxLosses', '—')}</div>
           <div className="wi-line row gap8"><span className="grow">Daily loss limit</span>{numIn('dayLoss', '—', '$')}</div>
           <div className="wi-line row gap8"><span className="grow">Daily profit target (stop when reached)</span>{numIn('dayTarget', '—', '$')}</div>
+          <div className="wi-sec">Whole period</div>
+          <div className="wi-line row gap8"><span className="grow" title="Like losing the account: once closed profit falls this far below its best, no later trade in the period is possible">Stop for good after a drop of <Info size={12} className="muted" /></span>{numIn('maxDrop', '—', '$')}</div>
           <div className="wi-sec">Each trade</div>
           <div className="wi-line row gap8"><span className="grow" title="Every loss bigger than this is cut to this amount — as if a hard stop had filled exactly there">Max loss per trade <Info size={12} className="muted" /></span>{numIn('tradeLoss', '—', '$')}</div>
-          <div className="wi-sec">Skip</div>
+          <div className="wi-sec">Leave out</div>
           {strategies.length > 0 && <div className="row gap6 wrap wi-line">{strategies.map(([sid, n]) => <button key={sid} className={`chip ${rules.skipStrategies.includes(sid) ? 'on neg-chip' : ''}`} onClick={() => toggle('skipStrategies', sid)}>{n}</button>)}</div>}
           {symbols.length > 1 && <div className="row gap6 wrap wi-line">{symbols.map((x) => <button key={x} className={`chip ${rules.skipSymbols.includes(x) ? 'on neg-chip' : ''}`} onClick={() => toggle('skipSymbols', x)}>{x}</button>)}</div>}
           {tags.length > 0 && <div className="row gap6 wrap wi-line">{tags.map((x) => <button key={x} className={`chip ${rules.skipTags.includes(x) ? 'on neg-chip' : ''}`} onClick={() => toggle('skipTags', x)}>#{x}</button>)}</div>}
@@ -342,6 +350,35 @@ function WhatIf() {
                 <div className="panel-head"><div className="card-title">Equity curve</div><span className="wi-legend"><i className="was" /> Actual <i /> What-if</span></div>
                 <DualCurve a={trades} b={res.kept} privacy={state.settings.privacy} />
               </div>
+              {hit.length > 0 && (
+                <div className="panel">
+                  <div className="panel-head"><div className="card-title">Trades you couldn’t have taken</div><span className="muted" style={{ fontSize: 12.5 }}>{hit.length} lock{hit.length === 1 ? '' : 's'} · {hit.reduce((a, l) => a + l.blocked.length, 0)} trades that made <Money v={blockedPnl} colored /></span></div>
+                  <p className="muted" style={{ fontSize: 12.5, margin: '0 0 10px' }}>Each of your limits would have locked you out at the time shown. Only trades opened after that are gone; one you were already in stays.</p>
+                  <div className="tbl-wrap" style={{ maxHeight: 420, overflow: 'auto' }}>
+                    <table className="tbl">
+                      <thead><tr><th>Locked</th><th>Limit</th><th>By trade</th><th>Blocked</th><th>P&L</th></tr></thead>
+                      <tbody>
+                        {[...hit].reverse().slice(0, 200).map((l) => {
+                          const key = `${l.rule}${l.at}`, shown = openLock === key;
+                          return [
+                            <tr key={key} onClick={() => setOpenLock(shown ? null : key)}>
+                              <td>{fmtDate(l.at)}<div className="muted">{fmtTime12(l.at)}</div></td><td>{RULE_LABEL[l.rule]}<div className="muted">{reached(l)}</div></td>
+                              <td>{l.trade.symbol} {l.trade.direction}<div><Money v={l.trade.pnl} colored /></div></td>
+                              <td><button className="btn xs ghost" aria-expanded={shown}>{shown ? <ChevronUp size={13} /> : <ChevronDown size={13} />} {l.blocked.length} trade{l.blocked.length === 1 ? '' : 's'}</button></td>
+                              <td><Money v={l.blocked.reduce((a, t) => a + t.pnl, 0)} colored /></td>
+                            </tr>,
+                            ...(shown ? l.blocked.slice(0, 100).map((t) => (
+                              <tr key={`${key}${t.id}`} onClick={() => navigate(`diary/${closeDay(t)}`)}>
+                                <td className="muted">{fmtDate(t.entry)}<div>{fmtTime12(t.entry)}</div></td><td className="muted">Opened after the lock</td><td>{t.symbol} {t.direction}</td><td></td><td><Money v={t.pnl} colored /></td>
+                              </tr>
+                            )) : []),
+                          ];
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
               {on.length > 0 && (
                 <div className="panel">
                   <div className="panel-head"><div className="card-title">What each rule changed</div></div>
@@ -352,7 +389,7 @@ function WhatIf() {
                         {Object.entries(res.byRule).map(([k, v]) => (
                           <tr key={k}>
                             <td>{RULE_LABEL[k]}</td>
-                            <td>{v.count} {k === 'tradeLoss' ? 'capped' : 'skipped'}</td>
+                            <td>{v.count} {k === 'tradeLoss' ? 'capped' : LIMIT_RULES.includes(k) ? 'impossible' : 'left out'}</td>
                             <td>{k === 'tradeLoss' ? '—' : <Money v={v.pnl} colored />}</td>
                             <td><Money v={k === 'tradeLoss' ? v.saved : -v.pnl} colored sign /></td>
                           </tr>
@@ -363,7 +400,7 @@ function WhatIf() {
                   </div>
                   {res.removed.length > 0 && (
                     <>
-                      <button className="btn sm ghost" style={{ marginTop: 10 }} onClick={() => setShowRemoved((x) => !x)}>{showRemoved ? <ChevronUp size={14} /> : <ChevronDown size={14} />} {showRemoved ? 'Hide' : 'Show'} the {res.removed.length} skipped trade{res.removed.length === 1 ? '' : 's'}</button>
+                      <button className="btn sm ghost" style={{ marginTop: 10 }} onClick={() => setShowRemoved((x) => !x)}>{showRemoved ? <ChevronUp size={14} /> : <ChevronDown size={14} />} {showRemoved ? 'Hide' : 'Show'} the {res.removed.length} missing trade{res.removed.length === 1 ? '' : 's'}</button>
                       {showRemoved && (
                         <div className="tbl-wrap" style={{ marginTop: 8, maxHeight: 360, overflow: 'auto' }}>
                           <table className="tbl">
@@ -380,7 +417,7 @@ function WhatIf() {
                       )}
                     </>
                   )}
-                  <p className="muted" style={{ fontSize: 12, margin: '12px 0 0' }}>Daily rules act in time order on each day: the trade that reaches a limit still counts, the ones after it are skipped. It can’t know whether a skipped trade changed how you traded the rest of the day.</p>
+                  <p className="muted" style={{ fontSize: 12, margin: '12px 0 0' }}>Left-out trades are simply removed. Limits are played through in time order: a loss counts when its trade closes, and the trade that reaches a limit still counts. With several accounts picked, the limits apply to all of them together. It can’t know how you would have traded differently.</p>
                 </div>
               )}
             </>

@@ -4,25 +4,27 @@ import { useStore, navigate } from '../store/store';
 import { Modal, ModalHead, Private, Confirm, useToast, Popover, DateRange } from '../components/ui';
 import { fmtDate, fmtMoney, todayKey } from '../lib/stats';
 import { PAYOUT_STATUSES, PAYOUT_METHODS, portfolioStats, accountBought, feeLog, costsIn, payoutStep, sinceLastPayout } from '../lib/accountStats';
-import { withdrawnFrom } from '../lib/balance';
+import { withdrawnFrom, balanceDrops } from '../lib/balance';
+import { PayoutReadiness, PayoutRulesModal, RuleList } from '../components/PayoutRules';
+import { payoutCheck } from '../lib/payoutRules';
 
 const query = () => new URLSearchParams((window.location.hash.split('?')[1] || ''));
 const STATUS_CLS = { Paid: 'Active', Pending: 'Passed', Rejected: 'Breached' }; // reuse the account status pill colours
 
 /** What the account has done since its last payout, next to a new request. */
-function SinceLast({ accountId, editing }) {
+function SinceLast({ accountId, editing, known }) {
   const { state } = useStore();
   const a = state.accounts.find((x) => x.id === accountId);
   const f = useMemo(() => a && sinceLastPayout(a, (state.payouts || []).filter((p) => p.id !== editing), state.trades), [a, state.payouts, state.trades, editing]);
   if (!f || !f.days) return null;
   return (
     <div className="full muted" style={{ fontSize: 12.5, lineHeight: 1.6 }}>
-      {f.since ? `Since the last payout on ${fmtDate(f.since)}` : 'Since the account started'}: <Private>{fmtMoney(f.net, { sign: true })}</Private> over {f.days} trading day{f.days === 1 ? '' : 's'}, {f.green} of them green{f.bestShare !== null ? <>. The best day was {Math.round(f.bestShare)}% of the profit</> : ''}. Check your firm’s own rules: they aren’t known here.
+      {f.since ? `Since the last payout on ${fmtDate(f.since)}` : 'Since the account started'}: <Private>{fmtMoney(f.net, { sign: true })}</Private> over {f.days} trading day{f.days === 1 ? '' : 's'}, {f.green} of them green{f.bestShare !== null ? <>. The best day was {Math.round(f.bestShare)}% of the profit</> : ''}. {known ? '' : 'Check your firm’s own rules: they aren’t known here.'}
     </div>
   );
 }
 
-function PayoutForm({ payout, presetAccount, onClose }) {
+function PayoutForm({ payout, presetAccount, preset, onClose }) {
   const { state, addPayout, updatePayout } = useStore();
   const toast = useToast();
   // funded / passed accounts first, then the rest
@@ -32,13 +34,14 @@ function PayoutForm({ payout, presetAccount, onClose }) {
   }, [state.accounts]);
   const [f, setF] = useState(() => payout || {
     accountId: presetAccount || accounts.find((a) => a.status === 'Funded')?.id || accounts[0]?.id || '',
-    amount: '', gross: '', date: todayKey(), status: 'Paid', method: 'Rise', notes: '',
+    amount: '', gross: '', date: todayKey(), status: 'Paid', method: 'Rise', notes: '', ...preset,
   });
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const amount = Number(f.amount);
   const gross = Number(f.gross);
   const split = gross > 0 && amount > 0 ? (amount / gross) * 100 : null;
   const ok = f.accountId && amount > 0 && f.date;
+  const check = useMemo(() => payoutCheck(state, state.accounts.find((a) => a.id === f.accountId), todayKey(), { except: payout?.id }), [state, f.accountId, payout?.id]);
   const save = () => {
     const rec = { ...f, amount, gross: f.gross === '' ? null : gross };
     // a change of status is dated like one made from the list, but a date you typed yourself stays
@@ -78,7 +81,8 @@ function PayoutForm({ payout, presetAccount, onClose }) {
           </select>
           <span className="muted" style={{ fontSize: 12, marginTop: 4 }}>Money you took out is never counted as a trading loss or a drawdown.</span>
         </div>
-        <SinceLast accountId={f.accountId} editing={payout?.id} />
+        <SinceLast accountId={f.accountId} editing={payout?.id} known={!!check} />
+        {check && f.status === 'Pending' && <div className="full"><div className="label">Your rules for this account</div><RuleList check={check} />{gross > 0 && check.available !== null && gross > check.available + 0.005 && <div className="warn" style={{ fontSize: 13, marginTop: 6 }}>More than the {fmtMoney(check.available)} your rules leave to take out.</div>}</div>}
         <div className="field full"><label className="label">Notes</label><textarea className="textarea" style={{ minHeight: 70 }} value={f.notes} onChange={set('notes')} placeholder="Payout cycle, anything worth remembering…" /></div>
         {f.status !== 'Paid' && <div className="full muted" style={{ fontSize: 12.5 }}>Only payouts marked <b>Paid</b> count toward your return on investment. Pending ones are shown separately.</div>}
       </div>
@@ -91,11 +95,12 @@ function PayoutForm({ payout, presetAccount, onClose }) {
 }
 
 export default function Payouts() {
-  const { state, deletePayout, setPayoutStatus } = useStore();
+  const { state, deletePayout, setPayoutStatus, updatePayout, setSetting } = useStore();
   const toast = useToast();
   const payouts = state.payouts || [];
   const [form, setForm] = useState(null); // { payout?, account? }
   const [del, setDel] = useState(null);
+  const [rules, setRules] = useState(null); // { account? }
   const [acct, setAcct] = useState('all');
 
   // "Add payout" from an account's ⋮ menu lands here with ?account=…&add=1
@@ -114,6 +119,7 @@ export default function Payouts() {
   const list = useMemo(() => periodPayouts.filter((p) => acct === 'all' || p.accountId === acct).sort((a, b) => (b.date || '').localeCompare(a.date || '')), [periodPayouts, acct]);
   const name = (id) => state.accounts.find((a) => a.id === id)?.name || id;
   const outOf = useMemo(() => state.accounts.map((a) => [a, withdrawnFrom(state, a.id, state.settings.sync?.balances?.[a.id]?.at)]).filter(([, v]) => v > 0), [state]);
+  const drops = useMemo(() => balanceDrops(state, todayKey()), [state]);
   const usedAccounts = [...new Set(payouts.map((p) => p.accountId))];
   const M = ({ v, sign }) => <Private>{fmtMoney(v, { dp: 0, sign })}</Private>;
   const yearPaid = payouts.filter((p) => p.status === 'Paid' && (p.date || '').startsWith(String(new Date().getFullYear()))).reduce((s, p) => s + Number(p.amount || 0), 0);
@@ -124,6 +130,7 @@ export default function Payouts() {
         <div className="page-title" style={{ marginBottom: 12 }}>Payouts</div>
         <div className="row gap8 wrap">
           <DateRange value={range} onChange={setRange} />
+          {state.accounts.length > 0 && <button className="btn" data-edit onClick={() => setRules({})}>Payout rules</button>}
           <button className="btn white" onClick={() => setForm({})}><Plus size={16} /> Add payout</button>
         </div>
       </div>
@@ -140,6 +147,25 @@ export default function Payouts() {
           <div className="rv-tile-l">Return on investment</div><div className="rv-tile-v">{st.roi == null ? '—' : `${st.roi >= 0 ? '+' : ''}${st.roi.toFixed(1)}%`}</div><div className="rv-tile-s">{st.spent ? 'see Accounts → Costs & ROI' : 'add account costs to see ROI'}</div>
         </div>
       </div>
+
+      <PayoutReadiness onRules={(account) => setRules({ account })} onRequest={(preset) => setForm({ preset })} />
+
+      {drops.length > 0 && (
+        <div className="panel" style={{ marginBottom: 18, padding: '14px 20px' }}>
+          <div style={{ fontWeight: 500, marginBottom: 4 }}>Balance drops your trades don’t explain</div>
+          <div className="muted" style={{ fontSize: 12.5 }}>Usually a payout leaving the account. It can also be a fee, a reset or a trade that is missing here.</div>
+          {drops.slice(0, 8).map((x) => (
+            <div key={`${x.accountId}|${x.d}`} className="row gap12 wrap" style={{ borderTop: '1px solid var(--border)', marginTop: 10, paddingTop: 10, fontSize: 13.5 }}>
+              <span className="grow"><b style={{ fontWeight: 500 }}><Private>{name(x.accountId)}</Private></b> fell <M v={x.amount} /> on {fmtDate(x.d)}{x.payout && <span className="muted">, which fits the payout you asked for on {fmtDate(x.payout.requestedAt || x.payout.date)}</span>}</span>
+              {x.payout
+                ? <button className="btn xs" data-edit onClick={() => { updatePayout(x.payout.id, { ...payoutStep(x.payout, 'Paid', x.d), fromBalance: true, ...(Number(x.payout.gross) > 0 ? {} : { gross: x.amount }) }); toast('Payout marked as paid'); }}>Mark it paid</button>
+                : <button className="btn xs" data-edit onClick={() => setForm({ preset: { accountId: x.accountId, gross: x.amount, date: x.d, fromBalance: true } })}>Add as a payout</button>}
+              <button className="btn xs" data-edit onClick={() => setSetting('notPayouts', (l) => [...(l || []), `${x.accountId}|${x.d}`].slice(-300))}>Not a payout</button>
+            </div>
+          ))}
+          {drops.length > 8 && <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>{drops.length - 8} older ones follow once these are answered.</div>}
+        </div>
+      )}
 
       {payouts.length === 0 ? (
         <div className="panel empty">
@@ -190,7 +216,8 @@ export default function Payouts() {
         </>
       )}
 
-      {form && <PayoutForm payout={form.payout} presetAccount={form.account} onClose={() => setForm(null)} />}
+      {form && <PayoutForm payout={form.payout} presetAccount={form.account} preset={form.preset} onClose={() => setForm(null)} />}
+      {rules && <PayoutRulesModal accountId={rules.account} onClose={() => setRules(null)} />}
       <Confirm open={!!del} title="Delete payout?" body={del ? `${fmtMoney(Number(del.amount), { dp: 0 })} from ${name(del.accountId)} on ${fmtDate(del.date)} will be removed.` : ''} onCancel={() => setDel(null)} onConfirm={() => { deletePayout(del.id); setDel(null); toast('Payout deleted'); }} />
     </div>
   );

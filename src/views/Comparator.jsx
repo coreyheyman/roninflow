@@ -8,7 +8,7 @@ import { LineChart, PALETTE } from '../components/MacroCharts';
 import { SeriesHead, saveCsv } from './MacroSeries';
 import { useStore } from '../store/store';
 import { useMacro } from '../lib/macro';
-import { SERIES, PICK_GROUPS, RANGES, rangeFrom, seriesDef, stats, fmtValue, fmtChange, pairReturns, pearson, corrRange, cotLine, difference, commonStart, freqOf, FREQ_LABEL, MIN_PAIRS } from '../lib/fredSeries';
+import { PRICE_IN, inDollars, priceIn, SERIES, PICK_GROUPS, RANGES, rangeFrom, seriesDef, stats, fmtValue, fmtChange, pairReturns, pearson, corrRange, cotLine, difference, commonStart, freqOf, FREQ_LABEL, MIN_PAIRS } from '../lib/fredSeries';
 import { metaOf, overdue, toCsv } from '../lib/seriesMeta';
 import { fmtDate } from '../lib/stats';
 import { useSeries } from '../lib/useSeries';
@@ -23,14 +23,14 @@ const PRESETS = [
 const MODES = [{ value: 'index', label: 'Index 100' }, { value: 'z', label: 'Z-score' }, { value: 'minmax', label: 'Min-max' }, { value: 'raw', label: 'Off' }, { value: 'diff', label: 'Difference' }];
 const COT_KEYS = [['Indices', ['ES', 'NQ', 'YM', 'RTY', 'VX']], ['Rates', ['ZT', 'ZF', 'ZN', 'ZB']], ['FX', ['DX', '6E', '6J', '6B', '6A', '6C', '6S', '6N', '6M']], ['Metals', ['GC', 'SI', 'HG', 'PL']], ['Energy', ['CL', 'NG']], ['Crypto', ['BTC', 'ETH']], ['Grains', ['ZC', 'ZS', 'ZW']]];
 
-export function AddSeries({ have, onAdd, cotLabels = {}, cot = true, max = 8 }) {
+export function AddSeries({ have, onAdd, cotLabels = {}, cot = true, max = 8, only = null }) {
   const [q, setQ] = useState('');
   const ql = q.trim().toLowerCase();
   const all = [
     ...PICK_GROUPS.map((g) => ({ title: g.title, items: g.ids.map((id) => [id, SERIES[id].label]) })),
     { title: 'All FRED series', items: Object.entries(SERIES).filter(([id, d]) => !d.src && !PICK_GROUPS.some((g) => g.ids.includes(id))).map(([id, d]) => [id, d.label]) },
     ...(cot ? COT_KEYS : []).map(([g, keys]) => ({ title: `Positioning · ${g}`, items: keys.map((k) => [`cot:${k}`, `${cotLabels[k] || k} — specs net`]) })),
-  ].map((g) => ({ ...g, items: g.items.filter(([id, l]) => !have.includes(id) && (!ql || l.toLowerCase().includes(ql) || id.toLowerCase().includes(ql))) })).filter((g) => g.items.length);
+  ].map((g) => ({ ...g, items: g.items.filter(([id, l]) => !have.includes(id) && (!only || only(id)) && (!ql || l.toLowerCase().includes(ql) || id.toLowerCase().includes(ql))) })).filter((g) => g.items.length);
   return (
     <Popover width={340} portal trigger={({ toggle }) => <button className="btn sm" onClick={toggle} disabled={have.length >= max}><Plus size={14} /> Add series</button>}>
       {(close) => (
@@ -61,7 +61,8 @@ export default function Comparator() {
   const from = rangeFrom(range);
   const fredIds = ids.filter((id) => !id.startsWith('cot:'));
   const cotIds = ids.filter((id) => id.startsWith('cot:'));
-  const { series, loading, refreshing, reload } = useSeries(fredIds, from);
+  const ccy = PRICE_IN[cfg.ccy] && ids.some(inDollars) ? cfg.ccy : null;
+  const { series, loading, refreshing, reload } = useSeries(ccy ? [...new Set([...fredIds, PRICE_IN[ccy][0]])] : fredIds, from);
   const cot = useMacro('/api/macro/cot'); // also names the positioning series in the picker
   const cotLabels = useMemo(() => Object.fromEntries((cot.data?.markets || []).map((m) => [m.key, m.label])), [cot.data]);
   const baskets = state.settings.macroBaskets || [];
@@ -74,6 +75,10 @@ export default function Comparator() {
       return { id, label: `${m?.label || id.slice(4)} specs net`, def: { label: `${m?.label || id.slice(4)} — specs net`, unit: 'num', dp: 0 }, obs, all: obs, color: PALETTE[k % PALETTE.length] };
     }
     const s = series[id];
+    if (ccy && inDollars(id)) {
+      const all = priceIn(s?.obs || [], series[PRICE_IN[ccy][0]]?.obs || [], PRICE_IN[ccy][1]), def = seriesDef(id), label = `${def.label.replace(/ \(\$[^)]*\)/, '')} in ${ccy}`;
+      return { id, label, def: { ...def, label, unit: 'num', dp: def.dp ?? 2 }, obs: all.filter((r) => !from || r[0] >= from), all, color: PALETTE[k % PALETTE.length] };
+    }
     return { id, label: seriesDef(id).label, def: seriesDef(id), obs: s?.view || [], all: s?.obs || [], color: PALETTE[k % PALETTE.length] };
   });
   const presetOn = PRESETS.find(([, p]) => p.join() === ids.join())?.[0];
@@ -82,8 +87,8 @@ export default function Comparator() {
   const gap = useMemo(() => (mode === 'diff' && same ? difference(lines[0].obs, lines[1].obs) : []), [mode, same, lines[0]?.obs, lines[1]?.obs]); // eslint-disable-line react-hooks/exhaustive-deps
   const start = commonStart(lines.map((l) => l.obs));
   const below = mode === 'index' ? lines.filter((l) => l.obs.some((r) => r[1] <= 0)) : [];
-  const saved = baskets.find((b) => b.ids.join() === ids.join());
-  const saveBasket = () => { const name = naming?.trim(); if (name) setSetting('macroBaskets', (c) => [...(c || []).filter((b) => b.name !== name), { name, ids, mode }]); setNaming(null); };
+  const saved = baskets.find((b) => b.ids.join() === ids.join() && (b.ccy || null) === ccy);
+  const saveBasket = () => { const name = naming?.trim(); if (name) setSetting('macroBaskets', (c) => [...(c || []).filter((b) => b.name !== name), { name, ids, mode, ccy: ccy || undefined }]); setNaming(null); };
 
   return (
     <div className="page ms-page cmp-page">
@@ -94,7 +99,7 @@ export default function Comparator() {
         {PRESETS.map(([l, p]) => <button key={l} className={`chip ${presetOn === l ? 'on' : ''}`} onClick={() => set({ ids: p })}>{l}</button>)}
       </div>
       <div className="cmp-presets">
-        {baskets.map((b) => <span key={b.name} className={`chip ${saved?.name === b.name ? 'on' : ''}`}><button className="chip-in" onClick={() => set({ ids: b.ids, mode: b.mode || mode })}>{b.name}</button><button className="chip-in" title={`Delete ${b.name}`} onClick={() => setSetting('macroBaskets', (c) => (c || []).filter((x) => x.name !== b.name))}><X size={11} /></button></span>)}
+        {baskets.map((b) => <span key={b.name} className={`chip ${saved?.name === b.name ? 'on' : ''}`}><button className="chip-in" onClick={() => set({ ids: b.ids, mode: b.mode || mode, ccy: b.ccy })}>{b.name}</button><button className="chip-in" title={`Delete ${b.name}`} onClick={() => setSetting('macroBaskets', (c) => (c || []).filter((x) => x.name !== b.name))}><X size={11} /></button></span>)}
         {naming == null ? !saved && <button className="btn sm" onClick={() => setNaming('')}><Bookmark size={13} /> Save this basket</button>
           : <form className="row gap6" onSubmit={(e) => { e.preventDefault(); saveBasket(); }}><input className="input" autoFocus placeholder="Name it" value={naming} onChange={(e) => setNaming(e.target.value)} style={{ height: 30, width: 180 }} /><button className="btn sm primary" disabled={!naming.trim()}>Save</button><button type="button" className="btn sm" onClick={() => setNaming(null)}>Cancel</button></form>}
       </div>
@@ -107,6 +112,7 @@ export default function Comparator() {
             <AddSeries have={ids} onAdd={(id) => set({ ids: [...ids, id] })} cotLabels={cotLabels} />
           </div>
           <div className="row gap8 wrap">
+            {ids.some(inDollars) && <select className="select" style={{ width: 'auto' }} aria-label="Priced in" title="Which currency dollar prices are shown in" value={ccy || 'USD'} onChange={(e) => set({ ccy: e.target.value === 'USD' ? undefined : e.target.value })}>{['USD', ...Object.keys(PRICE_IN)].map((c) => <option key={c} value={c}>In {c}</option>)}</select>}
             <Seg value={range} onChange={(v) => set({ range: v })} options={RANGES} />
             <Seg value={mode} onChange={(v) => set({ mode: v })} options={MODES} />
             <button className="icon-btn" title="Save these figures as a spreadsheet" onClick={() => saveCsv('comparison', toCsv(lines.map((l) => ({ id: l.id, label: l.label, obs: l.obs })), { range, source: cotIds.length ? 'FRED, Federal Reserve Bank of St. Louis; CFTC' : undefined }))}><Download size={16} /></button>
@@ -120,6 +126,7 @@ export default function Comparator() {
           {mode === 'index' && <>Every line is 100 on {start ? fmtDate(start) : 'the first shared day'}, the first day they all have a figure.{below.length > 0 && <span className="warn"> {below.map((l) => l.label).join(', ')} {below.length > 1 ? 'reach' : 'reaches'} zero or below, so a 100-based line misleads. Use Z-score or Off.</span>}</>}
           {mode === 'diff' && same && 'The first minus the second, only where both have a figure. A daily and a monthly series meet at monthly averages.'}
           {cotIds.length > 0 && <label className="row gap6" style={{ marginTop: 6 }}>Positions are drawn on <Seg value={byRelease ? 'release' : 'position'} onChange={(v) => set({ cotDay: v })} options={[{ value: 'release', label: 'The day published' }, { value: 'position', label: 'The day held' }]} /></label>}
+          {ccy && <div>Dollar prices and US indexes are turned into {ccy} at each day’s Federal Reserve rate, or the last one within a week. Rates, spreads and positions stay as they are.</div>}
           {mode === 'z' && 'Each series as standard deviations from its own average over the range.'}
           {mode === 'minmax' && 'Each series scaled from 0 (its low) to 100 (its high) over the range.'}
           {mode === 'raw' && (ids.length === 2 ? 'Raw values, each series on its own axis.' : 'Raw values on one axis — with two series each gets its own.')}

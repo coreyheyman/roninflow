@@ -6,7 +6,7 @@
 // Intraday peaks: the highest balance ever seen live from ATAS (balance + open P&L) and the highest closed
 // balance after any trade — unrealized highs from before live balances existed can't be known.
 import { accountBalanceInfo, withdrawnFrom } from './balance.js';
-import { equityCurve, groupByDay, todayKey } from './stats.js';
+import { closedOn, equityCurve, groupByDay, todayKey } from './stats.js';
 
 export const DD_TYPES = [
   { id: 'static', label: 'Static', note: 'Floor stays at starting balance − max drawdown.' },
@@ -37,7 +37,7 @@ export function accountDrawdown(state, a) {
   if (type === 'eod') {
     const today = todayKey();
     let run = gap;
-    for (const d of [...groupByDay(trades)].reverse()) { // oldest first
+    for (const d of [...groupByDay(trades, closedOn)].reverse()) { // oldest first
       run += d.net;
       if (d.date < today) peakNet = Math.max(peakNet, run); // today's balance only counts once the day closes
     }

@@ -1,10 +1,12 @@
 // Ronin Score widget: a radar of the six parts and the overall score on a 0–100 bar — the same design at every
 // size; at KPI-card size the radar fills the space and its labels show on hover.
 import { useMemo, useState } from 'react';
+import { useStore } from '../store/store';
+import { IS_VIEWER } from '../lib/shareMode';
 import { createPortal } from 'react-dom';
 import { ChevronRight } from 'lucide-react';
 import { Popover, useSize, Modal, ModalHead } from './ui';
-import { roninScore, roninInsights, RONIN_PARTS } from '../lib/roninScore';
+import { roninScore, roninInsights, scoreParts, RONIN_PARTS } from '../lib/roninScore';
 import { pfText, fmtMoney } from '../lib/stats';
 import { adherence } from '../lib/playbookRecord';
 
@@ -19,21 +21,22 @@ const fmtValue = (key, v, r) => {
 };
 export const scoreColor = (s) => (s >= 70 ? 'var(--pos)' : s >= 45 ? 'var(--warn)' : 'var(--neg)');
 
-export default function RoninScore({ trades, initial }) {
-  const r = useMemo(() => { const x = roninScore(trades, initial); x.netUp = trades.reduce((a, t) => a + t.pnl, 0) > 0;
+export default function RoninScore({ trades, initial, title }) {
+  const weights = useStore().state.settings.scoreWeights;
+  const r = useMemo(() => { const x = roninScore(trades, initial, weights); x.netUp = trades.reduce((a, t) => a + t.pnl, 0) > 0;
     const checked = trades.map((t) => adherence(t.ruleCheck)).filter((v) => v !== null);
     x.process = { clean: trades.length ? (trades.filter((t) => !t.blockers?.length).length / trades.length) * 100 : null, reviewed: trades.filter((t) => t.reviewed).length, checked: checked.length, rules: checked.length ? checked.reduce((a, b) => a + b, 0) / checked.length : null };
-    return x; }, [trades, initial]);
+    return x; }, [trades, initial, weights]);
   const [ref, { w, h }] = useSize();
   const [hover, setHover] = useState(null);
   const [detail, setDetail] = useState(false);
   const small = h > 0 && h < 330; // KPI-card height
-  const weakest = r.trades ? [...RONIN_PARTS].sort((a, b) => r.parts[a.key] - r.parts[b.key])[0] : null;
+  const weakest = r.trades ? r.use.filter((p) => p.weight > 0).sort((a, b) => r.parts[a.key] - r.parts[b.key])[0] : null;
   const hp = hover && RONIN_PARTS.find((p) => p.key === hover);
   return (
     <div className={`panel wpanel ronin ${small ? `small ${r.score >= 50 ? 'posc' : 'negc'}` : ''}`}>
       <div className="panel-head">
-        <div className="card-title"><HowItWorks r={r} /></div>
+        <div className="card-title"><HowItWorks r={r} title={title} /></div>
       </div>
       <div ref={ref} className="wbody ronin-body">
         {h > 0 && (
@@ -98,7 +101,7 @@ function RoninDetail({ r, onClose }) {
               <span className="ronin-d-score" style={{ color: scoreColor(p.score) }}>{Math.round(p.score)}<span className="muted">/100</span></span>
             </div>
             <div className="ronin-d-meter"><i style={{ width: `${p.score}%`, background: scoreColor(p.score) }} /></div>
-            <div className="ronin-d-value">Your number: <b>{p.value}</b> <span className="muted">· {p.weight}% of the score</span></div>
+            <div className="ronin-d-value">Your number: <b>{p.value}</b> <span className="muted">· {Math.round(p.weight)}% of the score</span></div>
             <p>{p.meaning}</p>
             {p.score < 70 && <p className="ronin-d-tip"><b>What to work on:</b> {p.tip}</p>}
           </div>
@@ -154,24 +157,56 @@ function Radar({ r, hover, setHover, small, bare }) {
   );
 }
 
-function HowItWorks({ r }) {
-  return (
+function HowItWorks({ r, title = 'Ronin Score' }) {
+  const [edit, setEdit] = useState(false);
+  return (<>
     <Popover portal align="left" width={340} trigger={({ toggle, open }) => (
-      <span role="button" tabIndex={0} className={`stat-q ${open ? 'on' : ''}`} title="How it's worked out" onClick={toggle} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}>Ronin Score</span>
+      <span role="button" tabIndex={0} className={`stat-q ${open ? 'on' : ''}`} title="How it's worked out" onClick={toggle} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}>{title}</span>
     )}>
-      {() => (
+      {(close) => (
         <div className="ronin-how">
           <b>How the Ronin Score is worked out</b>
           <p className="muted">Six parts are each scored 0–100, then weighted into one score.</p>
-          {RONIN_PARTS.map((p) => (
+          {r.use.map((p) => (
             <div key={p.key} className="ronin-how-row">
-              <div className="row between"><span>{p.label} <span className="muted">· {p.weight}%</span></span><b style={{ color: scoreColor(r.parts[p.key]) }}>{Math.round(r.parts[p.key])}</b></div>
+              <div className="row between"><span>{p.label} <span className="muted">· {Math.round(p.weight)}%</span></span><b style={{ color: scoreColor(r.parts[p.key]) }}>{Math.round(r.parts[p.key])}</b></div>
               <div className="muted">{p.how}</div>
             </div>
           ))}
           {r.trades < 20 && <p className="muted" style={{ marginTop: 8 }}>Based on {r.trades} trade{r.trades === 1 ? '' : 's'} — it settles down after 20 or more.</p>}
+          {!IS_VIEWER && <button className="btn sm" onClick={() => { close(); setEdit(true); }}>Change what counts most</button>}
         </div>
       )}
     </Popover>
+    {edit && createPortal(<ScoreWeights r={r} onClose={() => setEdit(false)} />, document.body)}
+  </>);
+}
+
+/** Your own weights for the six parts. One set for every dashboard and strategy, so scores can be compared. */
+function ScoreWeights({ r, onClose }) {
+  const { state, setSetting } = useStore();
+  const [w, setW] = useState(() => Object.fromEntries(RONIN_PARTS.map((p) => [p.key, Number(state.settings.scoreWeights?.[p.key] ?? p.weight)])));
+  const sum = Object.values(w).reduce((a, b) => a + b, 0);
+  const now = scoreParts(w), score = r.trades ? now.reduce((a, p) => a + r.parts[p.key] * p.weight, 0) / 100 : null;
+  return (
+    <Modal open onClose={onClose} width={480}>
+      <ModalHead title="What counts most" sub="Used for every Ronin Score, so your dashboards and strategies stay comparable" onClose={onClose} />
+      <div className="modal-body col gap12">
+        {now.map((p) => (
+          <label key={p.key} className="ronin-w">
+            <span>{p.label}</span>
+            <input type="range" min="0" max="50" step="5" value={w[p.key]} onChange={(e) => setW({ ...w, [p.key]: Number(e.target.value) })} />
+            <b>{sum ? Math.round(p.weight) : 0}%</b>
+          </label>
+        ))}
+        <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>{!sum ? 'Give at least one part some weight.' : score === null ? 'A part at 0% is left out of the score.' : <>These trades would score <b style={{ color: scoreColor(score) }}>{score.toFixed(1)}</b> instead of {r.score.toFixed(1)}. A part at 0% is left out.</>}</p>
+      </div>
+      <div className="modal-foot">
+        <button className="btn" onClick={() => { setSetting('scoreWeights', null); onClose(); }}>Back to the built-in weights</button>
+        <div className="grow" />
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn white" disabled={!sum} onClick={() => { setSetting('scoreWeights', w); onClose(); }}>Save</button>
+      </div>
+    </Modal>
   );
 }

@@ -89,6 +89,12 @@ const yesterday = () => keyOf(new Date(Date.now() - 86400e3));
 const fmtT = (u) => { const d = new Date(u * 1000); return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: '2-digit' })} ${d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`; };
 const dayOfUnix = (u) => keyOf(new Date(u * 1000));
 const rangeValues = (p) => { const out = []; const step = Number(p.step ?? 1); if (!(step > 0)) return []; for (let v = Number(p.min); v <= Number(p.max) + 1e-9 && out.length <= 60; v += step) out.push(Math.round(v * 1e6) / 1e6); return out; };
+/** One checksum over every session a run used, so a later run can tell whether its prices changed. */
+const dataSum = (sessions) => (sessions || []).reduce((h, x) => Math.imul(h ^ x.checksum ^ x.day, 16777619) >>> 0, 2166136261);
+/** Adds a run to a strategy's own record: exact settings, the prices it used and what came out. The last 60 are kept. */
+const withRun = (x, r) => ({ runs: [...(x.runs || []), { at: new Date().toISOString(), ...r }].slice(-60) });
+/** Other strategies on this market whose locked period overlaps this one and was already opened. */
+const seenElsewhere = (list, s, from, to) => (list || []).filter((x) => x.id !== s.id && x.symbol === s.symbol && x.oos && x.oos.from < to && x.oos.to > from);
 const paramValues = (s) => Object.fromEntries((s.params || []).map((p) => [p.name, Number(p.value)]));
 
 // ---------------------------------------------------------------------------------------------- price data
@@ -253,6 +259,7 @@ export function AutoEditor({ id }) {
     const r = await engine.analyze(specFull, P0, { is, oos: oosFresh ? oosR : null, initial: Number(specFull.initial) || 50000 });
     setRes({ ...r, hash: nowHash });
     setTab('results');
+    if (!r.is.error) patch((x) => withRun(x, { kind: 'test', hash: nowHash, spec: specFull, params: P0, from, to: splitDay, data: dataSum(r.is.sessions), sessions: r.is.sessions.length, seen: !!x.oos, net: r.is.stats.net, trades: r.is.stats.trades }));
     if (lastHash.current !== nowHash && s.lastHash !== nowHash) patch((x) => ({ variations: (x.variations || 0) + 1, lastHash: nowHash, last: { net: r.is.stats.net, trades: r.is.stats.trades, pf: r.is.stats.pf } }));
     else patch({ last: { net: r.is.stats.net, trades: r.is.stats.trades, pf: r.is.stats.pf } });
     lastHash.current = nowHash;
@@ -272,7 +279,7 @@ export function AutoEditor({ id }) {
     setBusy({ what: `Sweeping ${combos} settings…`, progress: 0 });
     const r = await engine.sweep(specFull, P0, grid, is, { metric: s.objective || 'net', minTrades: Number(s.minTrades) || 30 }, (p) => setBusy((b) => ({ ...b, progress: p })));
     setSw({...r,searchKey});
-    patch((x) => ({ variations: (x.variations || 0) + combos }));
+    patch((x) => ({ variations: (x.variations || 0) + combos, ...withRun(x, { kind: 'sweep', hash: searchKey, spec: specFull, params: P0, grid, from, to: splitDay, tried: combos, seen: !!x.oos }) }));
     setTab('optimize');
   });
   const wfIt = () => go(async () => {
@@ -282,7 +289,7 @@ export function AutoEditor({ id }) {
     setBusy({ what: 'Walk-forward…', progress: 0 });
     const r = await engine.walkForward(specFull, P0, grid, is, { trainDays: Number(s.wfTrain) || 120, testDays: Number(s.wfTest) || 40, metric: s.objective || 'net', minTrades: Number(s.minTrades) || 30 }, (p) => setBusy((b) => ({ ...b, progress: p })));
     setWf({...r,searchKey});
-    if (grid.length && combos <= 400) patch((x) => ({ variations: (x.variations || 0) + combos * r.attempted }));
+    if (grid.length && combos <= 400) patch((x) => ({ variations: (x.variations || 0) + combos * r.attempted, ...withRun(x, { kind: 'walk', hash: searchKey, spec: specFull, params: P0, grid, from, to: splitDay, tried: combos * r.attempted, seen: !!x.oos }) }));
     setTab('walk');
   });
   const doUnlock = () => go(async () => {
@@ -292,7 +299,9 @@ export function AutoEditor({ id }) {
     setBusy({ what: 'Testing on the locked period…' });
     const r = await engine.analyze(specFull, P0, { is, oos: oosR, checks: false, initial: Number(specFull.initial) || 50000 });
     if (r.is.error || r.oos.error) throw Error(r.is.error || r.oos.error);
-    patch({ oos: { trainFrom: from, at: new Date().toISOString(), hash: nowHash, stats: r.oos.stats, params: P0, from: splitDay, to } });
+    const already = seenElsewhere(state.autoStrategies, s, splitDay, to).length > 0;
+    patch((x) => ({ oos: { trainFrom: from, at: new Date().toISOString(), hash: nowHash, stats: r.oos.stats, params: P0, from: splitDay, to, already },
+      ...withRun(x, { kind: 'final', hash: nowHash, spec: specFull, params: P0, from: splitDay, to, data: dataSum(r.oos.sessions), sessions: r.oos.sessions.length, seen: already, net: r.oos.stats.net, trades: r.oos.stats.trades }) }));
     setRes({...r,hash:nowHash});
     toast('Out-of-sample result recorded');
   });
@@ -682,9 +691,39 @@ function Underwater({ trades }) {
   );
 }
 
+/** What was run on this strategy, newest first. A repeat of the same settings says whether the prices or the result changed. */
+function RunRecord({ s, onUse }) {
+  const runs = s.runs || [];
+  if (!runs.length) return null;
+  const name = { test: 'Backtest', sweep: 'Sweep', walk: 'Walk-forward', final: 'Out-of-sample' };
+  const note = (r, i) => {
+    const b = runs.slice(0, i).reverse().find((x) => x.kind === r.kind && x.hash === r.hash);
+    if (!b || r.data == null) return '';
+    if (b.data !== r.data) return 'Same settings, but prices changed since';
+    return b.net === r.net && b.trades === r.trades ? 'Same result as before' : 'Same settings and prices, different result: the fill rules changed since';
+  };
+  return (
+    <details className="panel">
+      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Run record · {runs.length}</summary>
+      <div className="muted" style={{ fontSize: 12.5, margin: '8px 0' }}>Each run keeps its exact settings and a checksum of the prices it used. The last 60 are kept.</div>
+      <div className="col gap8">{runs.map((r, i) => [r, i]).reverse().map(([r, i]) => (
+        <div key={r.at + i} className="row gap12 wrap" style={{ borderTop: '1px solid var(--border)', paddingTop: 8, fontSize: 12.5 }}>
+          <div className="grow" style={{ minWidth: 220 }}>
+            <div><b>{name[r.kind]}{r.tried ? `, ${r.tried} settings` : ''}</b>{r.net != null && <> · {r.trades} trades · <Money v={r.net} colored /></>} <span className="muted">· {new Date(r.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span></div>
+            <div className="muted">{r.from} – {r.to}{Object.keys(r.params || {}).length > 0 && ` · ${Object.entries(r.params).map(([k, v]) => `${k} ${v}`).join(', ')}`}</div>
+            <div className="muted">{[r.seen && (r.kind === 'final' ? 'Period seen before' : 'After opening the locked period'), note(r, i)].filter(Boolean).join('. ')}</div>
+          </div>
+          {r.spec && <button className="btn sm" onClick={() => onUse(r)}>Use these settings</button>}
+        </div>
+      ))}</div>
+    </details>
+  );
+}
+
 function Results({ s, res, fresh, oosFresh, splitDay, to, onUnlock, busy, from }) {
   const { state, setAutoStrategies } = useStore();
   const [view,setView]=useState(null);
+  const seenBy = splitDay && to ? seenElsewhere(state.autoStrategies, s, splitDay, to) : [];
   if (!res) return <div className="panel empty" style={{ minHeight: 280 }}>Press <b>Run backtest</b> to test {s.name} on the in-sample period.</div>;
   const st = res.is.stats;
   const checks = [];
@@ -742,11 +781,13 @@ function Results({ s, res, fresh, oosFresh, splitDay, to, onUnlock, busy, from }
         {!s.oos ? (
           <div className="col gap10" style={{ fontSize: 13 }}>
             <span className="muted">This period is locked so it stays unseen while you build and tune. When you’re happy with the strategy, unlock it once: the result is the closest thing to how it would trade from here.</span>
+            {seenBy.length > 0 && <div className="ab-check warn"><AlertTriangle size={15} /><span>Previously viewed: {seenBy.map((x) => x.name).join(', ')} already opened part of this period on {s.symbol}. If what you saw there shaped this strategy, the result can’t confirm it.</span></div>}
             <div><button className="btn" disabled={busy || !fresh || !!res.is.error || !st.trades} onClick={onUnlock}><Unlock size={14} /> Unlock and test</button></div>
           </div>
         ) : (
           <div className="col gap10">
             <span className="muted" style={{ fontSize: 12.5 }}>Unlocked {new Date(s.oos.at).toLocaleDateString()} with {Object.entries(s.oos.params || {}).map(([k, x]) => `${k} ${x}`).join(', ') || 'these settings'}.</span>
+            {s.oos.already && <div className="ab-check warn"><AlertTriangle size={15} /><span>Part of this period had already been opened by another strategy when you unlocked it.</span></div>}
             <Metrics st={s.oos.stats} />
             {!oosFresh && <div className="ab-check warn"><AlertTriangle size={15} /><span>The strategy has changed since you unlocked. The recorded result above is the honest one; anything you see on this period now has been tuned with it in view.</span></div>}
             {oos && oosFresh && <div className="muted" style={{ fontSize: 12.5 }}>Shown in the equity curve after the dashed line.</div>}
@@ -754,6 +795,7 @@ function Results({ s, res, fresh, oosFresh, splitDay, to, onUnlock, busy, from }
           </div>
         )}
       </div>
+      <RunRecord s={s} onUse={(r) => setAutoStrategies((l) => l.map((x) => (x.id === s.id ? { ...x, spec: r.spec, params: (x.params || []).map((p) => (p.name in r.params ? { ...p, value: r.params[p.name] } : p)), updatedAt: new Date().toISOString() } : x)))} />
       <div className="panel">
         <div className="panel-head"><div className="card-title">Compare with your live trading</div>
           <select className="select ab-small" style={{ width: 'auto' }} value={s.strategyId || ''} onChange={(e) => { const v = e.target.value || null; setAutoStrategies((l) => l.map((x) => (x.id === s.id ? { ...x, strategyId: v } : x))); }}>

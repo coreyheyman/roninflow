@@ -12,8 +12,16 @@ export const RONIN_PARTS = [
   { key: 'consistency', label: 'Consistency', weight: 10, how: 'How little of your profit came from your best day; 30% or less scores 100. When you’re down, half your green-day rate.' },
 ];
 
+/** The parts with your own weights, turned into shares of 100. Anything missing or unusable falls back to the built-in ones. */
+export function scoreParts(weights) {
+  const own = RONIN_PARTS.map((p) => { const w = Number(weights?.[p.key]); return Number.isFinite(w) && w >= 0 ? w : p.weight; });
+  const sum = own.reduce((a, b) => a + b, 0);
+  return !weights || sum <= 0 ? RONIN_PARTS : RONIN_PARTS.map((p, i) => ({ ...p, weight: (own[i] / sum) * 100 }));
+}
+
 /** The score and its parts for a set of trades (initial = starting balance, for the drawdown part). */
-export function roninScore(trades, initial = 50000) {
+export function roninScore(trades, initial = 50000, weights = null) {
+  const use = scoreParts(weights);
   const s = summarize(trades);
   const dd = maxDrawdown(trades);
   const days = groupByDay(trades);
@@ -32,14 +40,14 @@ export function roninScore(trades, initial = 50000) {
     dd: clamp(100 - ddPct * 10),
     consistency: s.net > 0 ? clamp(((1 - best / s.net) / 0.7) * 100) : clamp(greenRate * 50),
   };
-  const score = trades.length ? RONIN_PARTS.reduce((sum, p) => sum + parts[p.key] * p.weight, 0) / 100 : 0;
+  const score = trades.length ? use.reduce((sum, p) => sum + parts[p.key] * p.weight, 0) / 100 : 0;
   // What a trade makes on average, and the win rate this win and loss size needs just to break even.
   const needWin = avgLoss && s.avgWin > 0 ? (avgLoss / (avgLoss + s.avgWin)) * 100 : null;
   const gross = s.net + s.fees;
   // This view against itself: the older half and the newer half, so a style is only compared with its own past.
   const order = [...trades].sort((a, b) => String(a.exit || a.entry).localeCompare(String(b.exit || b.entry))), mid = Math.floor(order.length / 2);
   const halves = order.length >= 40 ? [summarize(order.slice(0, mid)).avgTrade, summarize(order.slice(mid)).avgTrade] : null;
-  return { expectancy: s.avgTrade, needWin, fees: s.fees, feeShare: gross > 0 ? (s.fees / gross) * 100 : null, halves, sample: trades.length < 20 ? 'early' : trades.length < 100 ? 'fair' : 'good', score, parts, values, trades: trades.length, days: days.length, net: s.net, maxDD: dd, bestDay: best, avgWin: s.avgWin || 0, avgLoss: avgLoss, netUp: s.net > 0, greenRate };
+  return { use, expectancy: s.avgTrade, needWin, fees: s.fees, feeShare: gross > 0 ? (s.fees / gross) * 100 : null, halves, sample: trades.length < 20 ? 'early' : trades.length < 100 ? 'fair' : 'good', score, parts, values, trades: trades.length, days: days.length, net: s.net, maxDD: dd, bestDay: best, avgWin: s.avgWin || 0, avgLoss: avgLoss, netUp: s.net > 0, greenRate };
 }
 
 const money = (v) => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v)).toLocaleString()}`;
@@ -99,9 +107,17 @@ export function roninInsights(r) {
       tip: 'Aim for steady days over home runs: same size every day, a daily profit target to stop on, and no oversizing on your best days.',
     },
   };
-  const parts = RONIN_PARTS.map((p) => ({ ...p, score: r.parts[p.key], ...say[p.key] })).sort((a, b) => a.score - b.score);
+  const parts = (r.use || RONIN_PARTS).filter((p) => p.weight > 0).map((p) => ({ ...p, score: r.parts[p.key], ...say[p.key] })).sort((a, b) => a.score - b.score);
   const strongest = parts[parts.length - 1];
   const summary = !r.trades ? 'No trades in this view yet.'
     : `Your score of ${r.score.toFixed(1)} is ${band === 'needs work' ? 'in the needs-work range' : band}. ${parts[0].label} is holding it back most${parts[0].score < 50 ? ` (${Math.round(parts[0].score)}/100)` : ''}; ${strongest.label.toLowerCase()} is your strongest part (${Math.round(strongest.score)}/100).`;
   return { band, summary, parts };
+}
+
+/** The balance the drawdown part is measured against: the chosen account's, or all accounts these trades are on. */
+export function startingBalance(state, trades) {
+  const one = state.accounts.find((a) => a.id === state.settings.account);
+  if (one?.initial) return Number(one.initial);
+  const used = new Set(trades.map((t) => t.accountId));
+  return state.accounts.filter((a) => used.has(a.id)).reduce((sum, a) => sum + (Number(a.initial) || 0), 0) || 50000;
 }

@@ -1,14 +1,14 @@
 import { undoImport, rememberImport } from '../lib/undoImport';
 import { versioned } from '../lib/playbookRecord';
 import { writeDiary } from '../lib/diaryRecord';
-import { moveShot as moveShotOf, shotKey, stampPlan } from '../lib/tradeRecord';
+import { dayShotToTrade, moveShot as moveShotOf, shotKey, shotToDay, stampPlan } from '../lib/tradeRecord';
 import { payoutStep } from '../lib/accountStats';
 import { mergeStates } from '../lib/mergeState';
 import { reviewPart, shareTargets, linkedTrades, backfillReviews } from '../lib/linkedTrades';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { initialState } from '../data/seed';
 import { DEMO_ACCOUNT, demoTrades } from '../data/demo';
-import { uid, computePnl, setCurrency, setHomeTimeZone, todayKey } from '../lib/stats';
+import { uid, computePnl, setCurrency, setDayBasis, setHomeTimeZone, todayKey } from '../lib/stats';
 import { setLanguage } from '../lib/i18n';
 import { applyAtasBatch, groupAtasTrades } from '../lib/atasSync';
 import { applyTheme, findTheme } from '../lib/themes';
@@ -100,8 +100,9 @@ export function StoreProvider({ children }) {
   const stateRef = useRef(state);
   stateRef.current = state;
   setCurrency(state.settings.currency); // display currency for every formatter rendered below
+  setDayBasis(state.settings.dayBasis); // which day a trade counts for
   setHomeTimeZone(state.settings.timeZone); // instants → wall-clock time in your time zone
-  useEffect(() => { setLanguage(state.settings.language || 'en'); }, [state.settings.language]);
+  useEffect(() => { setLanguage(state.settings.language || 'en', state.settings.numberStyle || 'lang'); }, [state.settings.language, state.settings.numberStyle]);
 
   // ---- server storage (data/journal.json on the PC), shared by every device ----
   // mode: 'checking' | 'server' | 'local' (no server, browser only) | 'waiting' (network device, PC hasn't moved data yet)
@@ -336,7 +337,7 @@ export function StoreProvider({ children }) {
       setPositionGrouping: (on) => update((s) => ({ ...s, trades: groupAtasTrades(s.trades, on), settings: { ...s.settings, sync: { ...s.settings.sync, groupPositions: on } } })),
       setSync: (patch) => update((s) => ({ ...s, settings: { ...s.settings, sync: { ...s.settings.sync, ...(typeof patch === 'function' ? patch(s.settings.sync) : patch) } } })),
       // in a shared journal, how things are shown (account picked, chart style…) can change for the viewer, unsaved
-      setSetting: (k, v) => (IS_VIEWER && VIEW_PREFS.has(k) ? setState : update)((s) => ({ ...s, settings: { ...s.settings, [k]: typeof v === 'function' ? v(s.settings[k]) : v } })),
+      setSetting: (k, v) => (IS_VIEWER && VIEW_PREFS.has(k) ? setState : update)((s) => ({ ...s, ...(k === 'dayBasis' ? { trades: [...s.trades] } : {}), settings: { ...s.settings, [k]: typeof v === 'function' ? v(s.settings[k]) : v } })), // a new list, so every statistic is worked out again
       // trades
       addTrade: (t) => {
         const trade = { id: uid('t'), tags: [], notes: '', rating: 0, reviewed: false, screenshots: [], strategyId: null, ...t };
@@ -407,6 +408,9 @@ export function StoreProvider({ children }) {
       saveDiary: (date, patch) => update((s) => ({ ...s, diary: { ...s.diary, [date]: writeDiary(s.diary[date], patch) } })),
       /** File a screenshot on another trade, without copying it. */
       moveShot: (fromId, toId, shot) => update((s) => ({ ...s, trades: moveShotOf(s.trades, fromId, toId, shotKey(shot)) })),
+      /** Between a trade and a diary day, with its drawings and the time it was taken. */
+      moveShotToDay: (tradeId, shot, day) => update((s) => shotToDay(s, tradeId, shot, day)),
+      moveDayShot: (day, imageId, tradeId) => update((s) => dayShotToTrade(s, day, imageId, tradeId)),
       // periodic reviews (weekly / monthly / quarterly / yearly), keyed "weekly:2026-11-02"
       saveCoachReview: (key, val) => update((s) => ({ ...s, coachReviews: { ...(s.coachReviews || {}), [key]: val } })),
       saveReview: (key, patch) => update((s) => {

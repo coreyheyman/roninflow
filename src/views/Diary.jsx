@@ -272,7 +272,7 @@ export function DiaryDayModal({ date: initial, onClose }) {
 }
 
 function DayPage({ date, embedded = false, onDate, onClose }) {
-  const { state, saveDiary, setSetting } = useStore();
+  const { state, saveDiary, setSetting, moveDayShot } = useStore();
   const toast = useToast();
   const all = useAccountTrades();
   const [open, setOpen] = useState(null);
@@ -423,6 +423,7 @@ function DayPage({ date, embedded = false, onDate, onClose }) {
           </div>
         </div>
         <Gallery images={entry.images || []} onChange={(images) => saveDiary(date, { images })}
+          moveTo={(d?.trades || []).map((t) => ({ id: t.id, label: `${fmtTime12(t.entry)} ${t.symbol} ${t.direction}` }))} onMove={(img, trade) => { moveDayShot(date, img, trade); toast('Moved to the trade'); }}
           autoCaption={(file) => chartCaption(file, { coach: state.settings.coach, daySymbols: (d?.trades || []).map((t) => t.symbol), onRequest: () => setSetting('coach', (c) => ({ ...c, requestsUsed: c.requestsUsed + 1 })) })}
           onAsk={(src, caption) => askCoachAboutImage({
           src,

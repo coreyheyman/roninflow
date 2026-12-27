@@ -25,6 +25,29 @@ export function sameTrade(a, b, tol = LINK_TOLERANCE) {
   return Number.isFinite(de) && de <= tol;
 }
 
+const MONTHS = 'FGHJKMNQUVXZ';
+// The contract month as a number within a decade (Z6 and Z26 are the same), or -1 when the symbol has none.
+const contractMonth = (sym) => { const m = String(sym || '').toUpperCase().trim().split(/[\s@.:]/)[0].match(/([FGHJKMNQUVXZ])(\d{1,2})$/); return m ? (Number(m[2]) % 10) * 12 + MONTHS.indexOf(m[1]) : -1; };
+const ROLL_SECS = 15 * 60, HELD_SECS = 18 * 3600, LATE_SECS = 5 * 86400;
+
+/** Was `a` rolled into `b`: closed, and a later month opened the same way together, or within days if `a` was held overnight? */
+export function rolledInto(a, b) {
+  if (!a || !b || a.id === b.id || a.accountId !== b.accountId || a.direction !== b.direction || symbolRoot(a.symbol) !== symbolRoot(b.symbol)) return false;
+  const [x, y] = [contractMonth(a.symbol), contractMonth(b.symbol)], ahead = (y - x + 120) % 120;
+  if (x < 0 || y < 0 || !ahead || ahead >= 60) return false;
+  const wait = secs(b.entry) - secs(a.exit);
+  return Math.abs(wait) <= ROLL_SECS || (wait > 0 && wait <= LATE_SECS && secs(a.exit) - secs(a.entry) >= HELD_SECS);
+}
+
+/** The trades on either side of this one when a position was rolled from one contract month to the next. */
+export function rollOf(trade, trades) {
+  const nearest = (list, gap) => list.sort((p, q) => gap(p) - gap(q))[0] || null;
+  return {
+    from: nearest(trades.filter((t) => rolledInto(t, trade)), (t) => Math.abs(secs(trade.entry) - secs(t.exit))),
+    to: nearest(trades.filter((t) => rolledInto(trade, t)), (t) => Math.abs(secs(t.entry) - secs(trade.exit))),
+  };
+}
+
 /** Which accounts a trade on `fromAccount` shares its review with, under the setting { mode, accounts }. */
 export function shareTargets(sync, accounts, fromAccount) {
   if (!sync || !sync.mode || sync.mode === 'off') return [];

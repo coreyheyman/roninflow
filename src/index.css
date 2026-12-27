@@ -3582,3 +3582,36 @@ a.rec-line { text-decoration: none; } a.rec-line:hover { background: var(--hover
 .cot-exp { stroke: var(--warn); stroke-width: 1.5; }
 .dc-back { margin-bottom: 14px; font-size: 13px; } .dc-back .input { height: 32px; width: 160px; }
 .dc-snap { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); } .dc-snap p { margin: 6px 0; white-space: pre-wrap; line-height: 1.5; }
+
+/* earlier versions of a note, before and after pictures, score weights, where a strategy earns */
+.nb-hist { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; height: min(60vh, 560px); }
+.nb-hist-list { overflow: auto; border-right: 1px solid var(--border); padding-right: 8px; }
+.nb-hist-list .nb-note { display: block; width: 100%; text-align: left; margin: 0 0 4px; }
+.nb-hist-text { overflow: auto; }
+.nb-hist-text img { max-width: 100%; }
+.shot-role { display: inline-flex; border: 1px solid var(--border-2); border-radius: var(--r); overflow: hidden; }
+.shot-role button { padding: 2px 8px; font-size: 11.5px; color: var(--muted); }
+.shot-role button + button { border-left: 1px solid var(--border-2); }
+.shot-role button.on { background: var(--card-3); color: var(--fg); }
+.ba { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.ba figure { margin: 0; min-width: 0; }
+.ba figcaption { display: flex; gap: 10px; align-items: baseline; margin-bottom: 8px; flex-wrap: wrap; }
+.ba img { width: 100%; max-height: 66vh; object-fit: contain; border: 1px solid var(--border); border-radius: var(--r); display: block; }
+.ronin-w { display: grid; grid-template-columns: 130px 1fr 44px; gap: 12px; align-items: center; font-size: 13.5px; }
+.ronin-w b { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.ronin-w input { accent-color: var(--primary); width: 100%; }
+.strat-score { height: 420px; margin-bottom: 22px; display: grid; }
+.where tr.thin td { opacity: 0.6; }
+.where td, .where th { cursor: default; padding-left: 8px; padding-right: 8px; }
+.where-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; }
+@media (max-width: 720px) { .nb-hist, .ba { grid-template-columns: 1fr; height: auto; } .nb-hist-list { border-right: 0; max-height: 180px; } }
+
+/* ---------- reviewing trades one by one ---------- */
+.rq { position: fixed; inset: 0; margin: auto; width: 100%; max-width: 520px; max-height: 860px; background: var(--panel); z-index: 45; display: flex; flex-direction: column; box-shadow: 0 0 0 100vmax var(--overlay); }
+.rq-head, .rq-foot { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+.rq-foot { border: 0; border-top: 1px solid var(--border); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+.rq-foot .btn { min-height: 48px; justify-content: center; font-size: 15px; }
+.rq-body { flex: 1; overflow: auto; padding: 18px 16px; display: flex; flex-direction: column; gap: 18px; }
+.rq-top { display: flex; justify-content: space-between; align-items: baseline; font-size: 18px; margin-bottom: -12px; }
+.rq-body .textarea { min-height: 96px; font-size: 16px; }
+.rq-body .select { min-height: 44px; font-size: 16px; }

@@ -1,14 +1,17 @@
 // The parts of a trade's record that explain it: the plan as written, the rule check, decisions, how sure a screenshot's
 // place is, and the order trail.
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRightLeft, Check, Plus, Trash, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ArrowRightLeft, CalendarDays, Check, Columns2, Plus, Trash, X } from 'lucide-react';
 import { useStore } from '../store/store';
-import { Money, Popover, useToast } from './ui';
+import { Modal, ModalHead, Money, Popover, Private, useToast } from './ui';
+import { stillConverted } from '../lib/fx';
+import { shotSrc } from '../lib/shotMatch';
 import { closeDay, fmtDate, fmtDateTime, fmtPx, fmtTime12, wallClock } from '../lib/stats';
 import { fetchOrders } from '../lib/orderTrail';
-import { CAUSE_TEXT, exitCause, orderTrail, plannedWhen, shotKey } from '../lib/tradeRecord';
+import { CAUSE_TEXT, canMoveToDay, exitCause, orderTrail, plannedWhen, setShotRole, shotKey, shotPair, shotRole } from '../lib/tradeRecord';
 import { adherence, newCheck, riskOfTrade, versionAt } from '../lib/playbookRecord';
-import { linkedTrades } from '../lib/linkedTrades';
+import { linkedTrades, rollOf } from '../lib/linkedTrades';
 import { useMacro, FLAGS } from '../lib/macro';
 import { eventsFor, headlinesFor, spansOf } from '../lib/eventLinks';
 import { NEWS_MARKETS, newsMarketOf } from '../lib/newsRules';
@@ -112,6 +115,28 @@ export function OrderTrail({ t }) {
   );
 }
 
+/** The other half of a position moved to the next contract month. Both stay separate trades. */
+/** What the file said, for a trade changed from another currency. */
+export function FxLine({ t }) {
+  if (!stillConverted(t)) return null;
+  const { fx } = t;
+  return <div className="muted" style={{ fontSize: 12.5 }}>Recorded as <Private>{fx.pnl.toFixed(2)} {fx.code}</Private>, changed to dollars at 1 {fx.code} = {fx.rate} USD on {fmtDate(fx.day)}.</div>;
+}
+
+export function RollLink({ t }) {
+  const { state } = useStore();
+  const { from, to } = useMemo(() => rollOf(t, state.trades), [t, state.trades]);
+  if (!from && !to) return null;
+  const line = (x, word, when) => x && <div className="rec-line"><span className="grow">{word} {x.symbol}, {when}</span><Money v={x.pnl} colored /></div>;
+  return (
+    <div className="rec-trail">
+      {line(from, 'Rolled from', from && `closed ${fmtDateTime(from.exit)}`)}
+      {line(to, 'Rolled into', to && `opened ${fmtDateTime(to.entry)}`)}
+      <div className="rec-line"><span className="grow muted">Together with this trade</span><Money v={(from?.pnl || 0) + (Number(t.pnl) || 0) + (to?.pnl || 0)} colored /></div>
+    </div>
+  );
+}
+
 /** Releases and headlines this trade lived through. Headlines count from when they reached this journal. */
 export function AroundTrade({ t }) {
   const [open, setOpen] = useState(false);
@@ -159,19 +184,46 @@ function AroundList({ t }) {
 
 /** When a picture was taken, whether its place is certain, and a way to put it on another trade. */
 export function ShotFacts({ t, shot }) {
-  const { state, moveShot, updateTrade } = useStore();
+  const { state, storage, moveShot, moveShotToDay, updateTrade } = useStore();
   const toast = useToast();
   const key = shotKey(shot), info = t.shotInfo?.[key], day = closeDay(t);
   const near = useMemo(() => state.trades.filter((x) => x.id !== t.id && (closeDay(x) === day || String(x.entry).slice(0, 10) === String(t.entry).slice(0, 10)))
     .sort((a, b) => Number((info?.doubt?.others || []).includes(b.id)) - Number((info?.doubt?.others || []).includes(a.id)) || a.entry.localeCompare(b.entry)), [state.trades, t, day, info]);
   if (IS_VIEWER) return null;
+  const role = shotRole(t, shot), entryDay = String(t.entry).slice(0, 10);
+  // A picture you just added gets its lasting name once the journal has saved it.
+  const saving = storage?.mode === 'server' && /^data:/.test(shotSrc(shot) || '');
   return (
     <div className="shot-facts">
       <span className="muted" title={info?.name || ''}>{info?.at ? `Taken ${fmtTime12(wallClock(info.at))}` : 'Added by hand'}</span>
-      {near.length > 0 && <Popover align="right" width={280} trigger={({ toggle }) => <button className="btn xs" title="Put it on another trade" onClick={toggle}><ArrowRightLeft size={11} /> Move</button>}>
-        {(close) => <div style={{ maxHeight: 260, overflow: 'auto' }}>{near.map((x) => <button key={x.id} className="pop-item" onClick={() => { moveShot(t.id, x.id, shot); close(); toast('Screenshot moved'); }}><span className="grow">{fmtTime12(x.entry)} {x.symbol} {x.direction}<br /><span className="muted" style={{ fontSize: 11.5 }}>{state.accounts.find((a) => a.id === x.accountId)?.name || x.accountId}</span></span><Money v={x.pnl} colored /></button>)}</div>}
+      {!saving && <span className="shot-role" role="group" aria-label="What this picture shows">{[['before', 'Before'], ['after', 'After']].map(([v, l]) => <button key={v} type="button" aria-pressed={role === v} className={role === v ? 'on' : ''} title={`The chart ${v} the trade`} onClick={() => updateTrade(t.id, (x) => setShotRole(x, shot, role === v ? 'none' : v))}>{l}</button>)}</span>}
+      {!saving && (near.length > 0 || canMoveToDay(shot)) && <Popover portal align="right" width={280} trigger={({ toggle }) => <button className="btn xs" title="Put it on another trade or on the day" onClick={toggle}><ArrowRightLeft size={11} /> Move</button>}>
+        {(close) => <div style={{ maxHeight: 260, overflow: 'auto' }}>{canMoveToDay(shot) && <button className="pop-item" onClick={() => { moveShotToDay(t.id, shot, entryDay); close(); toast(`Moved to your diary, ${fmtDate(entryDay)}`); }}><CalendarDays size={14} /><span className="grow">Diary, {fmtDate(entryDay)}</span></button>}{near.map((x) => <button key={x.id} className="pop-item" onClick={() => { moveShot(t.id, x.id, shot); close(); toast('Screenshot moved'); }}><span className="grow">{fmtTime12(x.entry)} {x.symbol} {x.direction}<br /><span className="muted" style={{ fontSize: 11.5 }}>{state.accounts.find((a) => a.id === x.accountId)?.name || x.accountId}</span></span><Money v={x.pnl} colored /></button>)}</div>}
       </Popover>}
       {info?.doubt && <div className="warn" style={{ width: '100%' }}>Check this one. {info.doubt.why} <button className="btn xs" onClick={() => updateTrade(t.id, (x) => ({ shotInfo: { ...x.shotInfo, [key]: { ...info, doubt: null } } }))}>It’s right</button></div>}
     </div>
+  );
+}
+
+/** The chart before the trade next to the chart after it. */
+export function BeforeAfter({ t }) {
+  const [open, setOpen] = useState(false);
+  const pair = useMemo(() => shotPair(t), [t]);
+  if (!pair) return null;
+  const at = (s) => { const w = t.shotInfo?.[shotKey(s)]?.at; return w ? fmtTime12(wallClock(w)) : null; };
+  return (
+    <>
+      <button className="btn xs" data-edit type="button" onClick={() => setOpen(true)}><Columns2 size={13} /> Before and after</button>
+      {open && createPortal(
+        <Modal open onClose={() => setOpen(false)} width={1400}>
+          <ModalHead title="Before and after" sub={`${t.symbol} ${t.direction}, ${fmtDate(t.entry)}`} onClose={() => setOpen(false)} />
+          <div className="modal-body ba">
+            {[['Before', pair.before, `In at ${fmtPx(t.entryPrice)}, ${fmtTime12(t.entry)}`], ['After', pair.after, `Out at ${fmtPx(t.exitPrice)}, ${fmtTime12(t.exit)}`]].map(([l, s, fact]) => (
+              <figure key={l}><figcaption><b>{l}</b><span className="muted">{at(s) ? `Taken ${at(s)}. ` : ''}{fact}</span></figcaption><a href={shotSrc(s)} target="_blank" rel="noreferrer" title="Open at full size"><img src={shotSrc(s)} alt={`Chart ${l.toLowerCase()} the trade`} /></a></figure>
+            ))}
+          </div>
+          <div className="modal-foot"><span>Result <Money v={t.pnl} colored /></span><div className="grow" /><button className="btn" onClick={() => setOpen(false)}>Close</button></div>
+        </Modal>, document.body)}
+    </>
   );
 }

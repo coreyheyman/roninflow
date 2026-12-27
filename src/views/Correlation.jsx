@@ -1,7 +1,7 @@
 // Macro → Correlation Matrix: rolling Pearson correlation of daily returns across the majors and US indices, with the
 // strongest pairs and how any pair's correlation has moved over time.
 import { useMemo, useState } from 'react';
-import { RefreshCw, TriangleExclamationPoint as TriangleAlert } from 'lucide-react';
+import { Pencil, Plus, RefreshCw, Trash2, X, TriangleExclamationPoint as TriangleAlert } from 'lucide-react';
 import MacroSwitch from '../components/MacroSwitch';
 import { Seg } from '../components/ui';
 import { LineChart } from '../components/MacroCharts';
@@ -10,9 +10,9 @@ import { useStore } from '../store/store';
 import { correlationMatrix, rollingCorrelation, pairStudy, corrRange, seriesDef, isoDay, MIN_PAIRS } from '../lib/fredSeries';
 import { fmtDate } from '../lib/stats';
 import { useSeries } from '../lib/useSeries';
+import { EXTRA, MAX_MARKETS, MIN_MARKETS, corrMarkets, isDaily } from '../lib/corrLists';
+import { AddSeries } from './Comparator';
 
-const BASE = [['DEXUSEU', 'EURUSD'], ['DEXUSUK', 'GBPUSD'], ['DEXJPUS', 'USDJPY'], ['DEXSZUS', 'USDCHF'], ['DEXCAUS', 'USDCAD'], ['DEXUSAL', 'AUDUSD'], ['DEXUSNZ', 'NZDUSD'], ['SP500', 'SPX'], ['NASDAQ100', 'NDX'], ['DJIA', 'DJIA']];
-const EXTRA = [['DTWEXBGS', 'DXY broad'], ['DGS10', 'US 10Y'], ['VIXCLS', 'VIX'], ['DCOILWTICO', 'WTI'], ['BAMLH0A0HYM2', 'HY spread']];
 const WINDOWS = [{ value: 30, label: '30D' }, { value: 60, label: '60D' }, { value: 180, label: '180D' }, { value: 252, label: '252D' }];
 const FROM = isoDay(Date.now() - 4 * 366 * 86400000);
 
@@ -27,13 +27,25 @@ export default function Correlation() {
   const { state, setSetting } = useStore();
   const n = state.settings.corrWindow || 60;
   const extra = state.settings.corrExtra || [];
-  const markets = [...BASE, ...EXTRA.filter(([id]) => extra.includes(id))];
-  const ids = markets.map((m) => m[0]);
-  const { series: all, loading, error, refreshing, reload } = useSeries([...new Set([...ids, 'VIXCLS'])], FROM);
+  const { list, markets: chosen } = useMemo(() => corrMarkets(state.settings), [state.settings.corrLists, state.settings.corrList, state.settings.corrExtra]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [renaming, setRenaming] = useState(false);
+  const saved = state.settings.corrLists || [];
+  const editList = (fn) => setSetting('corrLists', (ls) => (ls || []).map((l) => (l.id === list.id ? fn(l) : l)));
+  const select = (id) => { setSetting('corrList', id); setRenaming(false); };
+  const create = () => {
+    const id = `c${Date.now().toString(36)}`;
+    setSetting('corrLists', (ls) => [...(ls || []), { id, name: `List ${(ls || []).length + 1}`, ids: chosen.map((x) => x[0]).slice(0, MAX_MARKETS) }]);
+    select(id); setRenaming(true);
+  };
+  const { series: all, loading, error, refreshing, reload } = useSeries([...new Set([...chosen.map((x) => x[0]), 'VIXCLS'])], FROM);
+  // One series FRED has nothing for shouldn't keep your whole list from showing.
+  const empty = list && !loading ? chosen.filter(([id]) => (all[id]?.obs || []).length <= 10) : [];
+  const markets = empty.length ? chosen.filter((x) => !empty.includes(x)) : chosen;
+  const ids = markets.map((x) => x[0]);
   const series = all, defs = useMemo(() => ids.map(seriesDef), [ids.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const vix = all.VIXCLS?.obs || [];
   const lists = ids.map((id) => series[id]?.obs || []);
-  const ready = lists.every((l) => l.length > 10);
+  const ready = lists.length >= MIN_MARKETS && lists.every((l) => l.length > 10);
   const { m, n: used, end } = useMemo(() => (ready ? correlationMatrix(lists, n, defs) : { m: [], n: [], end: null }), [ready, n, ...lists]); // eslint-disable-line react-hooks/exhaustive-deps
   const [pick, setPick] = useState([0, 7]);
   const [hover, setHover] = useState(null);
@@ -43,6 +55,8 @@ export default function Correlation() {
     return out.sort((a, b) => b.r - a.r);
   }, [m]);
   const [pi, pj] = pick[0] < markets.length && pick[1] < markets.length ? pick : [0, 1];
+  const [forList, setForList] = useState(list?.id);
+  if (forList !== list?.id) { setForList(list?.id); setPick([0, 1]); setHover(null); }
   const roll = useMemo(() => (ready ? rollingCorrelation(lists[pi], lists[pj], n, defs[pi], defs[pj]) : []), [ready, pi, pj, n, ...lists]); // eslint-disable-line react-hooks/exhaustive-deps
   const study = useMemo(() => (ready ? pairStudy(lists[pi], lists[pj], n, defs[pi], defs[pj], vix) : null), [ready, pi, pj, n, vix, ...lists]); // eslint-disable-line react-hooks/exhaustive-deps
   const pr = m[pi]?.[pj], pn = used[pi]?.[pj] || 0, rng = corrRange(pr, pn);
@@ -55,10 +69,24 @@ export default function Correlation() {
         <Seg value={n} onChange={(v) => setSetting('corrWindow', v)} options={WINDOWS} />
         <button className="icon-btn" onClick={reload} title="Reload"><RefreshCw size={16} className={refreshing ? 'spin' : ''} /></button>
       </SeriesHead>
-      <div className="row gap6 wrap" style={{ marginBottom: 14 }}>
+      <div className="row gap6 wrap" style={{ marginBottom: 10 }}>
+        <button className={`chip ${list ? '' : 'on'}`} onClick={() => select(null)}>Majors</button>
+        {saved.map((l) => (renaming && l.id === list?.id
+          ? <input key={l.id} className="input wl-rename" aria-label="Name of this list" autoFocus defaultValue={l.name} onFocus={(e) => e.target.select()} onBlur={(e) => { const name = e.target.value.trim(); if (name) editList((x) => ({ ...x, name })); setRenaming(false); }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(false); }} />
+          : <button key={l.id} className={`chip ${l.id === list?.id ? 'on' : ''}`} onClick={() => select(l.id)}>{l.name} <small className="muted">{l.ids.length}</small></button>))}
+        <button className="chip" onClick={create} title="Start from the markets shown now"><Plus size={13} /> New list</button>
+      </div>
+      {list && <div className="row gap6 wrap" style={{ marginBottom: 14 }}>
+        {chosen.map(([id, l]) => <span key={id} className="chip on" title={seriesDef(id).label}>{l}<button aria-label={`Remove ${l}`} title="Remove" disabled={chosen.length <= MIN_MARKETS} onClick={() => editList((x) => ({ ...x, ids: x.ids.filter((y) => y !== id) }))}><X size={12} /></button></span>)}
+        <AddSeries have={chosen.map((x) => x[0])} onAdd={(id) => editList((x) => ({ ...x, ids: [...x.ids, id] }))} cot={false} max={MAX_MARKETS} only={isDaily} />
+        <button className="btn sm" onClick={() => setRenaming(true)}><Pencil size={13} /> Rename</button>
+        <button className="btn sm" onClick={() => { setSetting('corrLists', (ls) => (ls || []).filter((l) => l.id !== list.id)); select(null); }}><Trash2 size={13} /> Delete list</button>
+      </div>}
+      {empty.length > 0 && <div className="ec-warn"><TriangleAlert size={15} /> No prices came back for {empty.map((x) => x[1]).join(', ')}, so {empty.length === 1 ? 'it is' : 'they are'} left out below.</div>}
+      {!list && <div className="row gap6 wrap" style={{ marginBottom: 14 }}>
         <span className="muted" style={{ fontSize: 13 }}>Also show</span>
         {EXTRA.map(([id, l]) => <button key={id} className={`chip ${extra.includes(id) ? 'on' : ''}`} onClick={() => setSetting('corrExtra', extra.includes(id) ? extra.filter((x) => x !== id) : [...extra, id])}>{l}</button>)}
-      </div>
+      </div>}
       {error && <div className="ec-warn"><TriangleAlert size={15} /> {error}</div>}
       {!ready ? <div className="ec-empty">{loading || refreshing ? 'Loading four years of daily prices from FRED… (the first time takes a few seconds)' : 'Not enough data yet — try again in a minute.'}</div> : (
         <div className="cr-layout">

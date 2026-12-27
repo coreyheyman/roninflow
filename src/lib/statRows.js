@@ -22,7 +22,7 @@ export function statRows(key, trades) {
   else if (key === 'avgLoss') { rows = trades.filter((t) => t.pnl < 0); title = 'Losing trades'; }
   else if (key === 'maxDD' || key === 'romad') { rows = drawdownTrades(trades); title = 'The fall from the high to the low'; }
   else if (key === 'mostTraded') { const s = mostTraded(trades)[0]?.symbol; rows = trades.filter((t) => t.symbol === s); title = `Trades in ${s}`; }
-  else if (DAYS[key]) { const d = groupByDay(trades).sort(DAYS[key])[0]; rows = d ? d.trades : []; title = d ? `Trades closed on ${d.date}` : ''; }
+  else if (DAYS[key]) { const d = groupByDay(trades).sort(DAYS[key])[0]; rows = d ? d.trades : []; title = d ? `Trades counted on ${d.date}` : ''; }
   return { title, rows: [...rows].sort((a, b) => closedAt(b).localeCompare(closedAt(a))), left: trades.length - rows.length };
 }
 

@@ -46,7 +46,7 @@ export function fillsToTrades(fills, { openings = {} } = {}) {
     let missing = null;
     const lost = (f, q) => { if (missing?.side !== Math.sign(q)) cut.push(missing = { account: f.account, contract: f.contract, root: f.root, side: Math.sign(q), qty: 0, first: f.time, last: f.time, price: f.price }); missing.qty += Math.abs(q); missing.last = f.time; };
     let pos = 0, cur = null;
-    const start = (f, q) => { missing = null; cur = { f, dir: Math.sign(q), openQty: 0, openNot: 0, closeQty: 0, closeNot: 0, fees: 0, entry: f.time, exit: f.time, fills: 0 }; };
+    const start = (f, q) => { missing = null; cur = { f, dir: Math.sign(q), openQty: 0, openNot: 0, closeQty: 0, closeNot: 0, fees: 0, entry: f.time, exit: f.time, fills: 0, from: new Set() }; };
     for (const f of list) {
       let q = f.side * f.qty;
       const feePer = f.qty ? Math.abs(f.commission || 0) / f.qty : 0;
@@ -66,6 +66,7 @@ export function fillsToTrades(fills, { openings = {} } = {}) {
         if (f.spot && pos <= 0 && q < 0) { lost(f, q); break; }
         if (pos === 0) start(f, q);
         cur.fills++;
+        if (f.feeSource) cur.from.add(f.feeSource);
         if (Math.sign(q) === cur.dir) {
           const a = Math.abs(q);
           cur.openQty += a; cur.openNot += a * f.price; cur.fees += a * feePer; pos += q; q = 0;
@@ -84,7 +85,7 @@ export function fillsToTrades(fills, { openings = {} } = {}) {
             trades.push({
               accountRaw: cur.f.account, symbol: cur.f.root, contract: cur.f.contract, direction: cur.dir > 0 ? 'Long' : 'Short',
               entry: cur.entry, exit: cur.exit, qty: cur.openQty, entryPrice: +entryPrice.toPrecision(10), exitPrice: +exitPrice.toPrecision(10),
-              fees: +cur.fees.toFixed(2), gross, fills: cur.fills, needsMultiplier: !mult,
+              fees: +cur.fees.toFixed(2), gross, fills: cur.fills, needsMultiplier: !mult, ...(cur.from.size ? { feeFrom: [...cur.from].sort().join(',') } : {}),
             });
             cur = null;
           }

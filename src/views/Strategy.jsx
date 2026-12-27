@@ -6,11 +6,13 @@ import { Settings, LayoutGrid, List, Plus, ChevronDown, ChevronLeft, ChevronRigh
 import { useStore, navigate, useAccountTrades } from '../store/store';
 import { PlaybookSettings } from '../components/Playbook';
 import { GroupStatsModal, GroupStats, regimeNotes } from './Review';
-import { playbookOf, regimeStats, regimeGroups } from '../lib/playbook';
+import { playbookOf, regimeStats, regimeGroups, tradeBlockers } from '../lib/playbook';
 import { groupByDay, keyOf } from '../lib/stats';
 import { Seg, Modal, Popover, Money, Confirm, useToast, fileToDataUrl, CloseX } from '../components/ui';
 import { PnlChart } from '../components/Charts';
 import { TradeDrawer } from '../components/TradeForms';
+import RoninScore, { scoreColor } from '../components/RoninScore';
+import { roninScore, startingBalance } from '../lib/roninScore';
 import RichText from '../components/RichText';
 import { adherenceStats, missedSetups, versionAt } from '../lib/playbookRecord';
 import { closeDay, summarize, equityCurve, fmtDate, fmtTime12, pfText, sortByEntry } from '../lib/stats';
@@ -301,6 +303,12 @@ function MarketConditions({ lookback, setLookback }) {
   );
 }
 
+/** A strategy's Ronin Score, marked while there are too few trades to lean on it. */
+function Score({ r }) {
+  if (!r.trades) return '—';
+  return <span title={r.sample === 'early' ? `Only ${r.trades} trade${r.trades === 1 ? '' : 's'}, so this can still swing a lot` : `From ${r.trades} trades`}><b style={{ color: r.sample === 'early' ? 'var(--muted)' : scoreColor(r.score), fontWeight: 600 }}>{Math.round(r.score)}</b>{r.sample === 'early' && <span className="muted" style={{ fontSize: 11 }}> early</span>}</span>;
+}
+
 const ruleNotes = (s) => [s.entryRules?.length && ['Entry', s.entryRules.join(' · ')], s.exitRules?.length && ['Exit', s.exitRules.join(' · ')], s.riskRules?.length && ['Risk', s.riskRules.join(' · ')]].filter(Boolean);
 
 function Strategies({ lookback, setLookback }) {
@@ -312,15 +320,16 @@ function Strategies({ lookback, setLookback }) {
   const [statsOf, setStatsOf] = useState(null);
   const tourDone = state.settings.strategyTourDone;
   const caption = LOOKBACKS.find((l) => l.value === lookback)?.label;
+  const balance = startingBalance(state, all);
   const rows = useMemo(() => {
     const from = fromKey(lookback);
     const inRange = all.filter((t) => closeDay(t) >= from);
     return state.strategies.filter((s) => !cat || s.category === cat).map((s) => {
       const trades = inRange.filter((t) => t.strategyId === s.id);
       const st = summarize(trades);
-      return { s, trades, st, ev: st.count ? st.net / st.count : 0 };
+      return { s, trades, st, ev: st.count ? st.net / st.count : 0, score: roninScore(trades, balance, state.settings.scoreWeights) };
     });
-  }, [all, state.strategies, cat, lookback]);
+  }, [all, state.strategies, cat, lookback, balance, state.settings.scoreWeights]);
   const ranked = rows.filter((r) => r.st.count >= 5);
   const best = [...ranked].sort((a, b) => b.ev - a.ev)[0];
   const worst = [...ranked].sort((a, b) => a.ev - b.ev)[0];
@@ -366,10 +375,10 @@ function Strategies({ lookback, setLookback }) {
           )}
           {view === 'grid' ? (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(320px,1fr))', gap: 18 }}>
-              {rows.map(({ s, trades, st, ev }) => (
+              {rows.map(({ s, trades, st, ev, score }) => (
                 <div key={s.id} className="strat-card" onClick={() => setStatsOf(s.id)}>
                   {s.media[0] && <img src={s.media[0]} alt="" style={{ width: '100%', aspectRatio: '16/8', objectFit: 'cover', borderRadius: 'var(--r)', border: '1px solid var(--border)' }} />}
-                  <div className="row between gap8"><b style={{ fontWeight: 600, fontSize: 16 }}>{s.name}</b><span className="badge neutral">{s.category}</span></div>
+                  <div className="row between gap8"><b style={{ fontWeight: 600, fontSize: 16 }}>{s.name}</b><span className="row gap8" style={{ whiteSpace: 'nowrap', fontSize: 13 }}>{score.trades > 0 && <span><span className="muted">Score </span><Score r={score} /></span>}<span className="badge neutral">{s.category}</span></span></div>
                   {[...s.timeframes, ...s.tags].length > 0 && <div className="row gap6 wrap">{[...s.timeframes, ...s.tags].slice(0, 5).map((t) => <span key={t} className="chip" style={{ padding: '2px 7px' }}>{t}</span>)}{s.rr && <span className="chip" style={{ padding: '2px 7px' }}>R:R {s.rr}</span>}</div>}
                   {trades.length ? <div className="strat-curve" title="P&L curve"><PnlChart data={curveData(trades)} height={70} compact /></div> : <div className="strat-curve empty">No trades in this period</div>}
                   <div className="row gap24" style={{ fontSize: 13 }}>
@@ -384,11 +393,11 @@ function Strategies({ lookback, setLookback }) {
           ) : (
             <div className="tbl-wrap">
               <table className="tbl">
-                <thead><tr>{['Name', 'Category', 'Timeframes', 'R:R', 'Trades', 'Win rate', 'PF', 'EV / trade', 'Net P&L'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+                <thead><tr>{['Name', 'Category', 'Timeframes', 'R:R', 'Trades', 'Win rate', 'PF', 'EV / trade', 'Score', 'Net P&L'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
                 <tbody>
-                  {rows.map(({ s, st, ev }) => (
+                  {rows.map(({ s, st, ev, score }) => (
                     <tr key={s.id} onClick={() => setStatsOf(s.id)}>
-                      <td>{s.name}</td><td>{s.category}</td><td className="muted">{s.timeframes.join(', ') || '—'}</td><td>{s.rr || '—'}</td><td>{st.count}</td><td>{st.count ? `${Math.round(st.winRate)}%` : '—'}</td><td>{st.count ? pfText(st.profitFactor) : '—'}</td><td>{st.count ? <Money v={ev} colored /> : '—'}</td><td><Money v={st.net} colored /></td>
+                      <td>{s.name}</td><td>{s.category}</td><td className="muted">{s.timeframes.join(', ') || '—'}</td><td>{s.rr || '—'}</td><td>{st.count}</td><td>{st.count ? `${Math.round(st.winRate)}%` : '—'}</td><td>{st.count ? pfText(st.profitFactor) : '—'}</td><td>{st.count ? <Money v={ev} colored /> : '—'}</td><td><Score r={score} /></td><td><Money v={st.net} colored /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -409,6 +418,33 @@ function Strategies({ lookback, setLookback }) {
         />
       )}
       <StrategyWizard open={open} onClose={() => setOpen(false)} />
+    </div>
+  );
+}
+
+/** Where this strategy earns and loses: by the market condition of the day, and with an edge blocker against without. */
+function StrategyWhere({ trades }) {
+  const { state } = useStore();
+  const rows = useMemo(() => {
+    const line = (name, list, color) => { const s = summarize(list); return { name, color, n: s.count, win: s.winRate, each: s.avgTrade, net: s.net }; };
+    const g = regimeGroups(trades, state.diary, playbookOf(state).regimes);
+    const clean = trades.filter((t) => t.reviewed && !tradeBlockers(t).length), flagged = trades.filter((t) => tradeBlockers(t).length);
+    const names = [...new Set(flagged.flatMap(tradeBlockers))].map((b) => line(b, flagged.filter((t) => tradeBlockers(t).includes(b)))).sort((a, b) => b.n - a.n).slice(0, 4);
+    return {
+      regimes: [...g.groups.filter((x) => x.trades.length).map((x) => line(x.name, x.trades, x.color)), ...(g.untagged.trades.length ? [line('Not written down', g.untagged.trades)] : [])],
+      blockers: flagged.length ? [line('Reviewed, no blocker', clean), line('With a blocker', flagged), ...names.map((x) => ({ ...x, sub: true }))].filter((x) => x.n) : [],
+      logged: g.groups.some((x) => x.trades.length),
+    };
+  }, [trades, state.diary, state.settings.playbook]); // eslint-disable-line react-hooks/exhaustive-deps
+  const table = (list) => <table className="tbl where"><thead><tr><th /><th>Trades</th><th>Win rate</th><th>Each</th><th>Net P&L</th></tr></thead><tbody>
+    {list.map((x) => <tr key={x.name + (x.sub ? '-b' : '')} className={x.n < 15 ? 'thin' : ''}><td style={{ paddingLeft: x.sub ? 22 : undefined }}>{x.color && <i className="where-dot" style={{ background: x.color }} />}{x.name}</td><td>{x.n}</td><td>{Math.round(x.win)}%</td><td><Money v={x.each} colored /></td><td><Money v={x.net} colored /></td></tr>)}
+  </tbody></table>;
+  const few = [...rows.regimes, ...rows.blockers].some((x) => x.n < 15);
+  return (
+    <div className="dash-grid">
+      <div className="panel"><div className="card-title" style={{ marginBottom: 10 }}>By market condition</div>{rows.logged ? table(rows.regimes) : <div className="muted">Pick the market condition on your diary days to see where this strategy works.</div>}</div>
+      <div className="panel"><div className="card-title" style={{ marginBottom: 10 }}>By edge blocker</div>{rows.blockers.length ? table(rows.blockers) : <div className="muted">No trade here has an edge blocker marked.</div>}</div>
+      {few && <div className="muted" style={{ fontSize: 12.5, gridColumn: '1 / -1' }}>Dimmed rows have fewer than 15 trades, which is too few to say the difference is real.</div>}
     </div>
   );
 }
@@ -436,7 +472,7 @@ function StrategyRecord({ s, trades }) {
       <div className="panel">
         <div className="card-title" style={{ marginBottom: 10 }}>Skipped setups</div>
         {!missed.length && <div className="muted">None written down. Add them on a diary day.</div>}
-        {missed.slice(0, 8).map((m) => <a key={m.id} href={`#/diary/${m.date}`} className="rec-line"><span className="muted">{fmtDate(m.date)}</span><b>{m.symbol} {m.direction}</b><span className="grow">{m.why}{m.note ? `. ${m.note}` : ''}</span></a>)}
+        {missed.slice(0, 8).map((m) => <a key={m.id} href={`#/diary/${m.date}`} className="rec-line"><span className="muted">{fmtDate(m.date)}</span><b>{m.symbol} {m.direction}</b><span className="grow">{m.why}{m.note ? `. ${m.note}` : ''}{m.images?.length ? ` · ${m.images.length} picture${m.images.length === 1 ? '' : 's'}` : ''}</span></a>)}
         {past.length > 0 && <details className="rec-orig" style={{ marginTop: 14 }}><summary>Rules version {s.version}, {past.length} earlier</summary>
           {past.map((v) => <div key={v.v} style={{ marginTop: 8 }}><b>Version {v.v}</b> <span className="muted">{v.from ? `from ${fmtDate(v.from)}` : 'the first'}</span>{versionAt({ ...v, version: v.v, versionAt: v.from, versions: [] }, '9999').rules.map(([k, text]) => <div key={k + text} className="muted">{k}: {text}</div>)}</div>)}</details>}
       </div>
@@ -476,7 +512,9 @@ function StrategyDetail({ id }) {
       <div className="col gap16" style={{ marginBottom: 22 }}>
         <StatRows trades={trades}><GroupStats trades={trades} empty="Assign trades to this strategy from the Trading Journal (open a trade → Strategy)." /></StatRows>
       </div>
+      {trades.length > 0 && <div className="strat-score"><RoninScore trades={trades} initial={startingBalance(state, acctTrades)} title={`Ronin Score, ${s.name}`} /></div>}
       <StrategyRecord s={s} trades={trades} />
+      {trades.length > 0 && <StrategyWhere trades={trades} />}
       <div className="dash-grid">
         <div className="panel">
           <div className="panel-head"><div className="card-title">Pre-trade checklist</div>{checked.length > 0 && <button className="btn xs" onClick={() => setChecked([])}>Reset</button>}</div>

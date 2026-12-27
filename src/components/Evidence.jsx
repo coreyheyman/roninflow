@@ -3,8 +3,10 @@ import { ChevronDown, ChevronRight, Target, TriangleAlert, X } from 'lucide-reac
 import { useStore } from '../store/store';
 import { Money } from './ui';
 import { TradeDrawer } from './TradeForms';
-import { findings, drillProgress } from '../lib/evidence';
-import { fmtDate, fmtTime12, fmtMoney, todayKey } from '../lib/stats';
+import { findings, drillProgress, routineResults } from '../lib/evidence';
+import { playbookOf } from '../lib/playbook';
+import { checkedInFirst } from '../lib/diaryRecord';
+import { fmtDate, fmtTime12, fmtMoney, groupByDay, todayKey } from '../lib/stats';
 
 const pct = (v) => `${Math.round(v * 100)}%`;
 
@@ -45,6 +47,29 @@ function Finding({ f, all, onOpen, drill, onDrill }) {
   );
 }
 
+/** The pre-market routine against how the day went. */
+function Routine({ trades }) {
+  const { state } = useStore();
+  const steps = playbookOf(state).preRoutine;
+  const r = useMemo(() => routineResults(groupByDay(trades).map((d) => {
+    const e = state.diary[d.date], first = d.trades.reduce((m, t) => (!m || t.entry < m ? t.entry : m), '');
+    return { net: d.net, ticks: e?.pre?.routine, late: checkedInFirst(e, first) === false };
+  }), steps), [trades, state.diary, steps]);
+  if (!r.days) return null;
+  const line = (x) => <>{x.done.n} day{x.done.n === 1 ? '' : 's'} done{x.done.n > 0 && <>, {fmtMoney(x.done.avg, { sign: true })} a day and {pct(x.done.green)} green</>}. {x.not.n} not{x.not.n > 0 && <>, {fmtMoney(x.not.avg, { sign: true })} a day and {pct(x.not.green)} green</>}.</>;
+  const say = (x) => (!x.enough ? 'Too few days to compare.' : x.beyondLuck ? 'More than luck usually gives.' : 'Within normal luck.');
+  return (
+    <details className="rec-orig" style={{ marginTop: 20, borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+      <summary>Your pre-market routine against your results</summary>
+      <div className="col gap8" style={{ fontSize: 13, marginTop: 10, lineHeight: 1.55 }}>
+        <div><b style={{ fontWeight: 500 }}>Every step</b> <span className="muted">{line(r.all)} {say(r.all)}</span></div>
+        {r.steps.map((s) => <div key={s.id}><b style={{ fontWeight: 500 }}>{s.title}</b> <span className="muted">{line(s)} {say(s)}</span></div>)}
+        <div className="muted2" style={{ fontSize: 12.5 }}>Only days with at least one step ticked before the first trade. {r.late > 0 && `${r.late} filled in after trading began ${r.late === 1 ? 'is' : 'are'} left out. `}{r.blank > 0 && `${r.blank} with nothing ticked ${r.blank === 1 ? 'is' : 'are'} left out, since that may only mean it wasn’t written down. `}A good day after a routine doesn’t prove the routine caused it.</div>
+      </div>
+    </details>
+  );
+}
+
 /** What the journal itself can prove, with the trades to check it by, and one drill measured from the day it starts. */
 export default function Evidence({ trades, scope }) {
   const { state, setSetting } = useStore();
@@ -78,6 +103,7 @@ export default function Evidence({ trades, scope }) {
       {f.pays.map((x) => <Finding key={x.key} f={x} all={trades} onOpen={setTrade} drill={drill?.key} onDrill={start} />)}
       {f.decisions > 0 && !f.costs.length && !f.pays.length && <div style={{ marginTop: 14, fontSize: 14 }}>Nothing stands out. {f.decisions < 50 ? 'There are too few trades to say much yet.' : `None of the ${f.tried} habits and times checked did clearly worse than the rest.`}</div>}
       {f.tried > 0 && f.costs.length > 0 && <div className="row gap8 muted" style={{ fontSize: 12.5, marginTop: 14 }}><TriangleAlert size={13} /> {f.tried} habits, hours and markets were checked, so one or two can look bad by luck. That is why “clear” asks for more proof.</div>}
+      <Routine trades={trades} />
       {trade && <TradeDrawer trade={trade} onClose={() => setTrade(null)} />}
     </div>
   );

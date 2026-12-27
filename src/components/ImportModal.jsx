@@ -7,6 +7,8 @@ import { readFile, detect, convert, MODES, fingerprint, guessInitial, detectAtas
 import { fmtDate, fmtTime12, fmtMoney } from '../lib/stats';
 import { GapText, OpeningForm, openedBefore } from './FillGaps';
 import { ShotPicker } from './ShotUpload';
+import { fetchRates, toDollars } from '../lib/fx';
+import { FX_CODES } from './PastCurrency';
 import { planShots, planSummary, fileShots } from '../lib/shotImport';
 
 const NEW = '__new__';
@@ -42,6 +44,8 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
   const [pnlIncl, setPnlIncl] = useState(false);
   const [feeSide, setFeeSide] = useState(() => Number(state.settings.importFeePerSide) || 0); // remembered between imports
   const [acctMap, setAcctMap] = useState({});
+  const [curPick, setCurPick] = useState(null); // the currency of the file's amounts; null until you choose
+  const [fx, setFx] = useState(null); // { code, rates } or { code, error }
   const [replace, setReplace] = useState(true);
   const [reviewed, setReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -50,7 +54,7 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
   if (wasOpen !== open) { setWasOpen(open); if (open) setSource(initialSource); }
   const src = FILE_SOURCES.find((c) => c.id === source) || null;
 
-  const reset = () => { setFile(null); setTables(null); setCfg(null); setErr(''); setShowMap(false); setMults({}); setAcctMap({}); setTz('local'); setDateOrder('auto'); setShotsOn(false); setShotFiles([]); setShotRange(null); setShotRun(null); };
+  const reset = () => { setFile(null); setTables(null); setCfg(null); setErr(''); setShowMap(false); setMults({}); setAcctMap({}); setTz('local'); setDateOrder('auto'); setCurPick(null); setFx(null); setShotsOn(false); setShotFiles([]); setShotRange(null); setShotRun(null); };
   const close = () => { reset(); onClose(); };
 
   const load = async (f) => {
@@ -115,13 +119,28 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
   const idFor = (raw) => (targetOf(raw) === NEW ? raw : targetOf(raw));
 
   const unknownRoots = [...new Set((result?.trades || []).filter((t) => t.needsMultiplier).map((t) => t.symbol))];
-  const ready = (result?.trades || []).filter((t) => !Number.isNaN(t.pnl));
+  const counted = useMemo(() => (result?.trades || []).filter((t) => !Number.isNaN(t.pnl)), [result]);
+  // an account whose earlier imports were in euros is offered euros again
+  const usual = useMemo(() => { const ids = new Set(fileAccounts.map((a) => idFor(a.raw))); return state.trades.find((t) => t.fx && ids.has(t.accountId))?.fx.code || 'USD'; }, [fileAccounts, acctMap, state.trades]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cur = curPick ?? usual;
+  useEffect(() => {
+    if (cur === 'USD' || !counted.length) return undefined;
+    let dead = false;
+    setFx({ code: cur });
+    fetchRates(cur, counted).then((rates) => { if (!dead) setFx({ code: cur, rates }); }, (e) => { if (!dead) setFx({ code: cur, error: e.message }); });
+    return () => { dead = true; };
+  }, [cur, counted]);
+  const inDollars = useMemo(() => (cur === 'USD' ? counted : fx?.code === cur && fx.rates ? counted.map((t) => toDollars(t, cur, fx.rates)) : null), [cur, counted, fx]);
+  const ready = useMemo(() => (inDollars || []).filter(Boolean), [inDollars]);
+  const noRate = inDollars ? inDollars.length - ready.length : 0;
+  // without every rate nothing is imported: a half-converted file would also replace good trades
+  const fxBlocked = cur !== 'USD' && (!inDollars || noRate > 0);
 
   const plan = useMemo(() => {
     const live = fileAccounts.filter((a) => targetOf(a.raw) !== SKIP);
     const replaceRanges = replace ? live.map((a) => ({ accountId: idFor(a.raw), from: a.from.slice(0, 10), to: a.to.slice(0, 10) })) : [];
     const inRep = (t) => replaceRanges.some((r) => t.accountId === r.accountId && t.entry.slice(0, 10) >= r.from && t.entry.slice(0, 10) <= r.to);
-    const incoming = ready.filter((t) => targetOf(t.accountRaw) !== SKIP).map((t) => ({ accountId: idFor(t.accountRaw), symbol: t.symbol, direction: t.direction, entry: t.entry, exit: t.exit, qty: t.qty, entryPrice: t.entryPrice, exitPrice: t.exitPrice, fees: t.fees, pnl: t.pnl, notes: t.notes || '', reviewed, source: 'import' }));
+    const incoming = ready.filter((t) => targetOf(t.accountRaw) !== SKIP).map((t) => ({ accountId: idFor(t.accountRaw), symbol: t.symbol, direction: t.direction, entry: t.entry, exit: t.exit, qty: t.qty, entryPrice: t.entryPrice, exitPrice: t.exitPrice, fees: t.fees, pnl: t.pnl, ...(t.fx ? { fx: t.fx } : {}), notes: t.notes || '', reviewed, source: 'import' }));
     // Multiset matching: identical trades can legitimately repeat (split fills, copied accounts),
     // so each existing trade can absorb at most one identical incoming trade.
     const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
@@ -323,6 +342,11 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
                 {TZ_OPTIONS.map((h) => <option key={h} value={h}>{fmtOffset(h)}{h === standardOffset() ? ' — your standard time' : ''}{h === 0 ? ' (UTC)' : ''}</option>)}
               </select>
             </div>
+              <div className="field" style={{ width: 200 }}>
+                <label className="label" htmlFor="imp-cur">Amounts in this file are in</label>
+                <select id="imp-cur" className="select" style={{ height: 34 }} value={cur} onChange={(e) => setCurPick(e.target.value)}><option value="USD">US dollars</option>{FX_CODES.map((c) => <option key={c}>{c}</option>)}</select>
+                {cur !== 'USD' && <span className={fx?.error || noRate ? 'neg' : 'muted'} style={{ fontSize: 12, marginTop: 4 }}>{fx?.error ? `${fx.error} Nothing can be imported in ${cur} without rates.` : !inDollars ? 'Getting the rates…' : noRate ? `${noRate} trades have no ${cur} rate for their day.` : 'Changed to dollars at the rate of the day each trade closed.'}</span>}
+              </div>
             {cfg.mode === 'atas' && (
               <div className="muted" style={{ fontSize: 12, maxWidth: 330, marginTop: 18, lineHeight: 1.45 }}>
                 ATAS exports at the fixed offset set in its settings, without daylight saving. Times are converted to your local clock.
@@ -387,7 +411,7 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
                     <tr key={a.raw} style={{ cursor: 'default', opacity: targetOf(a.raw) === SKIP ? 0.45 : 1 }}>
                       <td style={{ height: 48 }}>{a.raw}</td>
                       <td>{a.count}</td>
-                      <td><Money v={a.net} colored /></td>
+                      <td>{inDollars ? <Money v={ready.reduce((s, t) => s + (t.accountRaw === a.raw ? t.pnl : 0), 0)} colored /> : "…"}</td>
                       <td className="muted">{fmtDate(a.from)} – {fmtDate(a.to)}</td>
                       <td style={{ width: 280 }}>
                         <select className="select" style={{ height: 34 }} value={targetOf(a.raw)} onChange={(e) => setAcctMap((m) => ({ ...m, [a.raw]: e.target.value }))}>
@@ -450,7 +474,7 @@ export default function ImportModal({ open, onClose, initialSource = null }) {
         {tables ? <button className="btn" onClick={reset}><ChevronLeft size={15} /> Back</button> : <span />}
         <div className="grow" />
         <button className="btn" onClick={close}>Cancel</button>
-        {tables && <button className="btn white" disabled={!!shotRun || ((!plan.trades.length && !plan.removed) && !(shotSum && shotSum.trades + shotSum.days)) || unknownRoots.some((r) => !mults[r])} onClick={doImport}>Import {plan.trades.length || ''} trade{plan.trades.length === 1 ? '' : 's'}{shotSum && shotSum.trades + shotSum.days ? ` + ${shotSum.trades + shotSum.days} screenshots` : ''}</button>}
+        {tables && <button className="btn white" disabled={!!shotRun || fxBlocked || ((!plan.trades.length && !plan.removed) && !(shotSum && shotSum.trades + shotSum.days)) || unknownRoots.some((r) => !mults[r])} onClick={doImport}>Import {plan.trades.length || ''} trade{plan.trades.length === 1 ? '' : 's'}{shotSum && shotSum.trades + shotSum.days ? ` + ${shotSum.trades + shotSum.days} screenshots` : ''}</button>}
       </div>
     </Modal>
   );

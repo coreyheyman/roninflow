@@ -1,8 +1,9 @@
 // Extra parts of a diary day: setups you saw and skipped, positions held over the day, and when the day was written.
-import { useMemo, useState } from 'react';
-import { Plus, Trash } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { ImagePlus, Plus, Trash } from 'lucide-react';
 import { useStore, useAccountTrades } from '../store/store';
 import { Money } from './ui';
+import Gallery from './Gallery';
 import { fmtDate, fmtDateTime, fmtTime12, uid, wallClock } from '../lib/stats';
 import { heldOver } from '../lib/tradeRecord';
 import { SKIP_REASONS } from '../lib/playbookRecord';
@@ -50,14 +51,19 @@ export function MissedPanel({ date, entry }) {
   const list = entry.missed || [];
   const blank = { time: '', strategyId: '', symbol: '', direction: 'Long', why: SKIP_REASONS[0], note: '' };
   const [f, setF] = useState(null);
+  const [pics, setPics] = useState(null); // the setup whose pictures are open
+  const latest = useRef(list);
+  latest.current = list;
+  const setImages = (id, images) => { latest.current = latest.current.map((x) => (x.id === id ? { ...x, images } : x)); saveDiary(date, { missed: latest.current }); };
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
-  const add = () => { saveDiary(date, { missed: [...list, { id: uid('m'), at: new Date().toISOString(), ...f, symbol: f.symbol.trim().toUpperCase() }] }); setF(null); };
+  const add = () => { const id = uid('m'); saveDiary(date, { missed: [...list, { id, at: new Date().toISOString(), ...f, symbol: f.symbol.trim().toUpperCase() }] }); setF(null); setPics(id); };
   if (IS_VIEWER && !list.length) return null;
   return (
     <div className="panel" style={{ marginBottom: 22 }}>
       <div className="panel-head wrap"><div className="card-title">Setups you skipped</div>{!f && !IS_VIEWER && <button className="btn xs" onClick={() => setF(blank)}><Plus size={13} /> Add one</button>}</div>
       {!list.length && !f && <div className="muted" style={{ fontSize: 13 }}>A valid setup you saw and didn’t take is worth writing down: it shows what hesitation or a rule costs.</div>}
-      {list.map((m) => <div key={m.id} className="rec-line"><span className="muted">{m.time ? fmtTime12(`${date}T${m.time}:00`) : ''}</span><b>{m.symbol || '—'} {m.direction}</b><span className="grow">{state.strategies.find((s) => s.id === m.strategyId)?.name || 'No strategy'} · {m.why}{m.note ? `. ${m.note}` : ''}</span>{!IS_VIEWER && <button className="icon-btn" title="Remove" onClick={() => saveDiary(date, { missed: list.filter((x) => x.id !== m.id) })}><Trash size={13} /></button>}</div>)}
+      {list.map((m) => <div key={m.id}><div className="rec-line"><span className="muted">{m.time ? fmtTime12(`${date}T${m.time}:00`) : ''}</span><b>{m.symbol || '—'} {m.direction}</b><span className="grow">{state.strategies.find((s) => s.id === m.strategyId)?.name || 'No strategy'} · {m.why}{m.note ? `. ${m.note}` : ''}</span>{(!IS_VIEWER || m.images?.length > 0) && <button className="btn xs" aria-expanded={pics === m.id} onClick={() => setPics(pics === m.id ? null : m.id)}><ImagePlus size={13} /> {m.images?.length ? `${m.images.length} picture${m.images.length === 1 ? '' : 's'}` : 'Add picture'}</button>}{!IS_VIEWER && <button className="icon-btn" title="Remove" onClick={() => saveDiary(date, { missed: list.filter((x) => x.id !== m.id) })}><Trash size={13} /></button>}</div>
+        {pics === m.id && <Gallery images={m.images || []} onChange={(images) => setImages(m.id, images)} />}</div>)}
       {f && <div className="form-grid" style={{ marginTop: 10 }}>
         <div className="field"><label className="label">Time</label><input className="input" type="time" value={f.time} onChange={set('time')} /></div>
         <div className="field"><label className="label">Market</label><input className="input" value={f.symbol} onChange={set('symbol')} placeholder="MNQ, AAPL…" /></div>

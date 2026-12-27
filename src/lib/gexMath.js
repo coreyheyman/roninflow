@@ -110,6 +110,18 @@ export function computeGex(rows, { spot, now = Date.now(), exps = null, range = 
   return { strikes, total, callWall, putWall, flip, profile, zone: atSpot >= 0 ? 'positive' : 'negative', contracts: use.length };
 }
 
+/**
+ * Net gamma at the same price if every option's implied volatility were `shift` percent higher or lower (20% becomes 22% at +10).
+ * Time, price and open interest stay. Only options with a volatility on file count, so 0 can differ a little from the total.
+ */
+export function volScenarios(rows, opts, shifts = [-20, -10, 0, 10, 20]) {
+  const known = rows.filter((r) => r.iv > 0);
+  return shifts.map((shift) => {
+    const g = computeGex(known.map((r) => ({ ...r, gamma: 0, iv: r.iv * (1 + shift / 100) })), opts);
+    return { shift, net: g.total, flip: g.flip };
+  });
+}
+
 /** Dealer vanna and charm by strike for options dte in [minDte, maxDte]. Vanna: $ delta per vol point; charm: $ delta per day. */
 export function computeVannaCharm(rows, { spot, now = Date.now(), minDte = 0, maxDte = 45, range = 0.15 } = {}) {
   const by = new Map();

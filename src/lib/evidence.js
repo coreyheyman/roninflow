@@ -101,3 +101,23 @@ export function drillProgress(trades, key, since) {
   const list = decisions(trades), part = (l) => { const hit = l.filter(h.test); return { n: l.length, hits: hit.length, pnl: hit.reduce((s, d) => s + d.pnl, 0), trades: hit.flatMap((d) => d.trades.map((t) => t.id)) }; };
   return { ...h, before: part(list.filter((d) => d.entry < since)), after: part(list.filter((d) => d.entry >= since)) };
 }
+
+const DAYS = 10;
+/**
+ * Days when the routine was done against days when it was started and not finished, by the day's result.
+ * `rows`: [{ net, ticks, late }] a day, `ticks` being { step id: true }. Days filled in after the first trade are left out,
+ * because the result may have colored them, and so are days with nothing ticked: that is not the same as skipping it.
+ */
+export function routineResults(rows, steps) {
+  const known = rows.filter((r) => steps.some((s) => r.ticks?.[s.id])), use = known.filter((r) => !r.late);
+  const group = (l) => ({ n: l.length, avg: l.length ? mean(l.map((r) => r.net)) : null, green: l.length ? l.filter((r) => r.net > 0).length / l.length : null });
+  const split = (test) => {
+    const a = use.filter(test), b = use.filter((r) => !test(r)), enough = a.length >= DAYS && b.length >= DAYS;
+    const vr = (l) => { const m = mean(l.map((r) => r.net)); return l.reduce((s, r) => s + (r.net - m) ** 2, 0) / Math.max(1, l.length - 1); };
+    const se = enough ? Math.sqrt(vr(a) / a.length + vr(b) / b.length) : 0, gap = enough ? mean(a.map((r) => r.net)) - mean(b.map((r) => r.net)) : null;
+    // Normal luck covers a gap of about two standard errors.
+    return { done: group(a), not: group(b), enough, gap, beyondLuck: enough && Math.abs(gap) > 2.6 * se };
+  };
+  return { days: use.length, late: known.length - use.length, blank: rows.length - known.length,
+    all: split((r) => steps.every((s) => r.ticks[s.id])), steps: steps.map((s) => ({ ...s, ...split((r) => !!r.ticks[s.id]) })) };
+}

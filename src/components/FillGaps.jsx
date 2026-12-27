@@ -19,7 +19,7 @@ export function instant(local) {
 
 export function GapText({ g, when = (t) => t }) {
   if (g.kind === 'cut') return <>{g.side > 0 ? 'Bought' : 'Sold'} {n(g.qty)} at {fmtPx(g.price)} on {fmtDateTime(when(g.first))} to close a {side(-g.side)} position. Its opening isn’t here, so this trade isn’t in your results.</>;
-  return <>These fills leave you {n(g.qty)} {side(g.qty)} since {fmtDateTime(when(g.since))}.{g.likely ? ` It looks like you were already ${n(g.qty)} ${side(-g.qty)} before the first fill. If so, the trades after it are paired the wrong way round.` : ''}</>;
+  return <>These fills leave you {n(g.qty)} {side(g.qty)} since {fmtDateTime(when(g.since))}.{g.broker !== undefined ? ` Your broker shows ${g.broker ? `${n(g.broker)} ${side(g.broker)}` : 'no position'}, so a fill is missing.` : ''}{g.likely ? ` It looks like you were already ${n(g.qty)} ${side(-g.qty)} before the first fill. If so, the trades after it are paired the wrong way round.` : ''}</>;
 }
 
 /** Opening price and time. The price is optional where leaving that one trade out still puts the rest right. */
@@ -75,7 +75,7 @@ export default function FillGaps() {
       ))}
       {open && done.map((g) => (
         <div key={`${g.source}|${g.account}|${g.contract}|set`} className="row gap8 wrap" style={{ borderTop: '1px solid var(--border)', marginTop: 12, paddingTop: 12, fontSize: 13.5 }}>
-          <span className="grow"><b style={{ fontWeight: 600 }}>{g.contract}</b> <span className="muted"><Private>{g.account}</Private> · You said it opened {g.list.map((o) => `${n(o.qty)} ${side(o.qty)}${o.price ? ` at ${fmtPx(o.price)}` : ''}`).join(', ')}</span></span>
+          <span className="grow"><b style={{ fontWeight: 600 }}>{g.contract}</b> <span className="muted"><Private>{g.account}</Private> · {g.list.some((o) => o.auto) ? 'Your broker showed you already held' : 'You said it opened'} {g.list.map((o) => `${n(o.qty)} ${side(o.qty)}${o.price ? ` at ${fmtPx(o.price)}` : ''}`).join(', ')}</span></span>
           <button className="btn xs" disabled={busy} onClick={() => send(g, { clear: true }, 'Back to the fills alone')}>Undo</button>
         </div>
       ))}

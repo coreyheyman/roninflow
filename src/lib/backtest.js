@@ -188,10 +188,12 @@ export function nyOpenLocal(date) {
 // ---------------------------------------------------------------------------------------------- what-if tests
 
 export const WHATIF_DEFAULT = {
-  days: [1, 2, 3, 4, 5], from: '', to: '', maxTrades: '', maxLosses: '', dayLoss: '', dayTarget: '', tradeLoss: '',
+  days: [1, 2, 3, 4, 5], from: '', to: '', maxTrades: '', maxLosses: '', dayLoss: '', dayTarget: '', tradeLoss: '', maxDrop: '',
   side: 'both', skipStrategies: [], skipSymbols: [], skipTags: [], skipBlockers: false,
 };
 const num = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) || Number(v) <= 0 ? null : Number(v));
+/** When a trade's result was known. Trades without an exit time count at their entry. */
+const closeOf = (t) => { const e = String(t.exit || ''); return e >= String(t.entry) ? e : String(t.entry); };
 const hhmm = (iso) => String(iso).slice(11, 16);
 const weekday = (iso) => new Date(`${String(iso).slice(0, 10)}T12:00:00`).getDay();
 
@@ -204,6 +206,7 @@ export function activeRules(r) {
   if (num(r.maxLosses)) out.push('maxLosses');
   if (num(r.dayLoss)) out.push('dayLoss');
   if (num(r.dayTarget)) out.push('dayTarget');
+  if (num(r.maxDrop)) out.push('maxDrop');
   if (num(r.tradeLoss)) out.push('tradeLoss');
   if (r.side && r.side !== 'both') out.push('side');
   if (r.skipStrategies?.length) out.push('skipStrategies');
@@ -215,15 +218,17 @@ export function activeRules(r) {
 
 export const RULE_LABEL = {
   days: 'Only the weekdays picked', hours: 'Only between the times set', maxTrades: 'Max trades a day', maxLosses: 'Stop after losing trades',
-  dayLoss: 'Daily loss limit', dayTarget: 'Daily profit target', tradeLoss: 'Max loss per trade', side: 'Long / short only',
+  dayLoss: 'Daily loss limit', dayTarget: 'Daily profit target', maxDrop: 'Max drop from the high', tradeLoss: 'Max loss per trade', side: 'Long / short only',
   skipStrategies: 'Skipped strategies', skipSymbols: 'Skipped symbols', skipTags: 'Skipped tags', skipBlockers: 'Trades with an edge blocker',
 };
 
 /**
  * Re-run `trades` under the rules. Returns { kept: trades as they'd have been (losses capped by the max-loss rule),
- * removed: [{ trade, rule }], capped: [{ trade, saved }], byRule: { rule: { count, pnl } } }.
- * Day rules (max trades, stop after losses, daily loss / profit) act in time order within each day, on the trades the
- * other rules left in — the trade that reaches a limit still counts, the ones after it are skipped.
+ * removed: [{ trade, rule, lock? }], capped: [{ trade, saved }], byRule: { rule: { count, pnl } } }.
+ * Two different things happen here. Filters (days, hours, side, skips) simply leave trades out. Limits (max trades, losing
+ * trades, daily loss / profit, max drop) are simulated: they lock trading at the moment the limit is reached, and only
+ * trades OPENED after that are impossible. A loss counts when its trade closes, so a trade that was already open stays.
+ * `locks` lists each lock: { rule, day, at, trade: the one that reached it, reached: the figure at that moment, blocked: [trades] }.
  * `blockersOf(trade)` → that trade's edge blockers (for skipBlockers).
  */
 export function runWhatIf(trades, rules = WHATIF_DEFAULT, { blockersOf = () => [] } = {}) {
@@ -251,22 +256,37 @@ export function runWhatIf(trades, rules = WHATIF_DEFAULT, { blockersOf = () => [
     else pre.push(t);
   }
   const maxT = num(r.maxTrades), maxL = num(r.maxLosses), dLoss = num(r.dayLoss), dTarget = num(r.dayTarget);
-  let day = null, n = 0, losses = 0, run = 0, stopped = null;
+  const drop = num(r.maxDrop), locks = [];
+  let day = null, n = 0, losses = 0, run = 0, total = 0, high = 0, stopped = null, open = [];
+  const lock = (rule, at, trade, reached) => { stopped = { rule, day, at, trade, reached: r2(reached), blocked: [] }; locks.push(stopped); };
+  // book the trades that had closed by `until`, in the order they closed
+  const settle = (until) => {
+    open.sort((a, b) => (closeOf(a) < closeOf(b) ? -1 : closeOf(a) > closeOf(b) ? 1 : 0));
+    while (open.length && (until == null || closeOf(open[0]) <= until)) {
+      const t = open.shift(), today = String(t.entry).slice(0, 10) === day;
+      total += t.pnl; high = Math.max(high, total);
+      if (today) { run += t.pnl; if (t.pnl < 0) losses += 1; }
+      // reaching the drop ends the test for good, also when today was already locked
+      if (drop && high - total >= drop && stopped?.rule !== 'maxDrop') lock('maxDrop', closeOf(t), t, high - total);
+      else if (stopped || !today) continue;
+      else if (maxL && losses >= maxL) lock('maxLosses', closeOf(t), t, losses);
+      else if (dLoss && run <= -dLoss) lock('dayLoss', closeOf(t), t, run);
+      else if (dTarget && run >= dTarget) lock('dayTarget', closeOf(t), t, run);
+    }
+  };
   for (const t0 of pre) {
+    settle(String(t0.entry));
     const d = String(t0.entry).slice(0, 10);
-    if (d !== day) { day = d; n = 0; losses = 0; run = 0; stopped = null; }
-    if (stopped) { removed.push({ trade: t0, rule: stopped }); continue; }
+    if (d !== day) { day = d; n = 0; losses = 0; run = 0; if (stopped?.rule !== 'maxDrop') stopped = null; }
+    if (stopped) { removed.push({ trade: t0, rule: stopped.rule, lock: stopped }); stopped.blocked.push(t0); continue; }
     let t = t0;
     if (cap && t.pnl < -cap) { capped.push({ trade: t0, saved: r2(-cap - t.pnl) }); t = { ...t0, pnl: r2(-cap), capped: true }; }
-    kept.push(t);
-    n += 1; run += t.pnl; if (t.pnl < 0) losses += 1;
-    if (maxT && n >= maxT) stopped = 'maxTrades';
-    else if (maxL && losses >= maxL) stopped = 'maxLosses';
-    else if (dLoss && run <= -dLoss) stopped = 'dayLoss';
-    else if (dTarget && run >= dTarget) stopped = 'dayTarget';
+    kept.push(t); open.push(t); n += 1;
+    if (maxT && n >= maxT) lock('maxTrades', String(t.entry), t0, n);
   }
+  settle(null);
   const byRule = {};
   for (const { trade, rule } of removed) { const b = byRule[rule] || (byRule[rule] = { count: 0, pnl: 0 }); b.count += 1; b.pnl = r2(b.pnl + trade.pnl); }
   if (capped.length) byRule.tradeLoss = { count: capped.length, saved: r2(capped.reduce((s, c) => s + c.saved, 0)) };
-  return { kept, removed, capped, byRule };
+  return { kept, removed, capped, byRule, locks };
 }

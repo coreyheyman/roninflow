@@ -1,5 +1,5 @@
 // Account costs, payouts and return on investment.
-import { summarize, groupByDay, closeDay } from './stats.js';
+import { summarize, groupByDay, closedOn } from './stats.js';
 
 export const PAYOUT_STATUSES = ['Paid', 'Pending', 'Rejected'];
 export const PAYOUT_METHODS = ['Rise', 'Plane', 'Wise', 'Bank transfer', 'Crypto', 'PayPal', 'Other'];
@@ -27,7 +27,7 @@ export function payoutStep(p, status, today, now = new Date()) {
 /** What an account has done since its last payout: the facts firms ask about, not whether the firm will pay. */
 export function sinceLastPayout(account, payouts, trades) {
   const last = payouts.filter((p) => p.accountId === account.id && p.status !== 'Rejected' && p.date).map((p) => p.requestedAt || p.date).sort().pop() || null;
-  const mine = trades.filter((t) => t.accountId === account.id && (!last || closeDay(t) > last)), days = groupByDay(mine);
+  const mine = trades.filter((t) => t.accountId === account.id && (!last || closedOn(t) > last)), days = groupByDay(mine, closedOn);
   const net = Math.round(days.reduce((s, d) => s + d.net, 0) * 100) / 100, best = days.length ? Math.max(...days.map((d) => d.net)) : 0;
   return { since: last, net, days: days.length, green: days.filter((d) => d.net > 0).length, best, bestShare: net > 0 && best > 0 ? (best / net) * 100 : null };
 }

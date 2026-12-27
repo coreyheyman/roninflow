@@ -1,8 +1,10 @@
 // Interface translations. English is the source text; other languages replace whole phrases on screen.
 // The translator (I18nDom in Layout) swaps matching text and placeholders as the app renders, so components
-// stay in plain English. Phrases built from numbers ("3 trades") and your own content are left as they are.
+// stay in plain English. Phrases built from numbers ("3 trades") and your own content are left as they are;
+// dates, times and numbers inside any text are rewritten by localText.js.
 // Add a phrase: put the English text as the key and the translations in LANG order (more languages: i18n-more.js).
 import { MORE_LANGS, MORE_ORDER, MORE_PHRASES } from './i18n-more';
+import { makeLocalizer } from './localText';
 
 export const LANGS = [
   { code: 'en', label: 'English' },
@@ -169,7 +171,8 @@ const PHRASES = {
   'Finish setup': ['Terminar configuración', 'Concluir configuração', 'Einrichtung abschließen', 'Terminer la configuration', '完成设置', '設定を完了'],
 };
 
-let lang = 'en';
+let lang = 'en', numbers = 'lang';
+let localize = null; // rewrites dates and numbers, or null when English is what's wanted
 const table = {};
 for (const [en, arr] of Object.entries(PHRASES)) ORDER.forEach((code, i) => { (table[code] ||= new Map()).set(en, arr[i]); });
 for (const [en, arr] of Object.entries(MORE_PHRASES)) MORE_ORDER.forEach((code, i) => { (table[code] ||= new Map()).set(en, arr[i]); });
@@ -185,11 +188,12 @@ export function t(text) {
 const seen = new WeakMap(); // text node → { en, shown }: the English text and what we last put on screen
 const seenAttr = new WeakMap(); // element → { [attr]: { en, shown } }
 const SKIP = 'input, textarea, select, [contenteditable], .no-i18n, code, pre';
+const WRITTEN = '.rte, .md'; // your notes and the coach's answers stay as written
 
-const swap = (en) => {
+const swap = (en, own = false) => {
   const key = en.trim();
   const tr = lang === 'en' ? null : table[lang]?.get(key);
-  return tr ? en.replace(key, tr) : en;
+  return tr ? en.replace(key, tr) : localize && !own ? localize(en) : en;
 };
 
 function translateText(node) {
@@ -200,7 +204,7 @@ function translateText(node) {
   const rec = seen.get(node);
   // if the node still shows what we wrote, its English is what we stored; otherwise React wrote new English text
   const en = rec && raw === rec.shown ? rec.en : raw;
-  const next = swap(en);
+  const next = swap(en, !!localize && !!el.closest(WRITTEN));
   seen.set(node, { en, shown: next });
   if (next !== raw) node.nodeValue = next;
 }
@@ -212,7 +216,7 @@ function translateAttrs(el) {
     if (!v) continue;
     const store = seenAttr.get(el) || {};
     const en = store[attr] && v === store[attr].shown ? store[attr].en : v;
-    const next = swap(en);
+    const next = swap(en, attr === 'placeholder'); // an example of what to type keeps the format the box accepts
     store[attr] = { en, shown: next }; seenAttr.set(el, store);
     if (next !== v) el.setAttribute(attr, next);
   }
@@ -229,14 +233,15 @@ function walk(root) {
 
 let observer = null;
 /** Switch the interface language (call with 'en' to go back to English). */
-export function setLanguage(code) {
+export function setLanguage(code, numberStyle = 'lang') {
   const next = LANGS.some((l) => l.code === code) ? code : 'en';
-  if (next === lang && observer) return;
-  lang = next;
+  if (next === lang && numberStyle === numbers && observer) return;
+  lang = next; numbers = numberStyle;
+  localize = makeLocalizer(lang, numbers);
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
   if (!observer && typeof MutationObserver !== 'undefined') {
     observer = new MutationObserver((muts) => {
-      if (lang === 'en' && !muts.length) return;
+      if (lang === 'en' && !localize) return;
       observer.disconnect();
       for (const m of muts) {
         if (m.type === 'characterData') translateText(m.target);

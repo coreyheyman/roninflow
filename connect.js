@@ -20,6 +20,7 @@ import { MARKET_DEFS } from './connect-markets.js';
 const API_DEFS = { ...BASE_DEFS, ...MARKET_DEFS };
 
 const MAX_BODY = 20e6;
+const FEE_SOURCES = new Set(['broker', 'set', 'published', 'default', 'missing']);
 const SOURCE_RX = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 
 /** Any time the sender gives → UTC ISO, or null when the zone is unknown/invalid. */
@@ -93,8 +94,10 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
   };
 
   const plain = (list, account, contract) => list.map((f, row) => ({
-    row, id: f.id, account, contract, root: f.root, time: f.time, side: f.side, qty: f.qty, price: f.price, commission: f.commission, spot: f.spot, closes: f.closes,
+    row, id: f.id, account, contract, root: f.root, time: f.time, side: f.side, qty: f.qty, price: f.price, commission: f.commission, spot: f.spot, closes: f.closes, feeSource: f.feeSource,
   }));
+  const same = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+  const openedBefore = (g) => (g.kind === 'cut' ? -g.side * g.qty : -g.qty);
   /** Markets whose fills don't add up to whole trades. A position that simply looks open is left out. */
   function gaps() {
     const by = new Map();
@@ -103,11 +106,56 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
     for (const [key, list] of by) {
       const source = key.slice(0, key.indexOf('|')), { account, contract } = list[0], set = db.openings?.[key];
       const found = fillGaps(plain(list, account, contract), { [`${account}|${contract}`]: set?.list || [] })
-        .filter((g) => (g.kind === 'cut' || g.likely) && !(set?.fine || []).includes(`${g.kind}|${g.first}`));
+        .map((g) => {
+          if (g.kind !== 'open') return g;
+          // A reading of the broker's position a while after the last fill settles whether this one is really open.
+          const now = db.held?.[key]?.at(-1);
+          if (!now || Date.parse(now.to) - Date.parse(g.last) < 120000) return g;
+          return same(now.qty, g.qty) ? { ...g, likely: false } : { ...g, broker: now.qty };
+        })
+        .filter((g) => (g.kind === 'cut' || g.likely || g.broker !== undefined) && !(set?.fine || []).includes(`${g.kind}|${g.first}`));
       for (const g of found) out.push({ ...g, source });
       if (set?.list?.length) out.push({ kind: 'set', source, account, contract, root: list[0].root, list: set.list });
     }
     return out;
+  }
+  /** Fills in a missing opening from the position the broker showed just before those fills. Only an exact match counts. */
+  function matchHeld(source, account, contract) {
+    const key = `${source}|${account}|${contract}`, rows = db.held?.[key];
+    if (!rows?.length || db.openings?.[key]?.hands) return false;
+    const list = Object.values(db.fills).filter((f) => f.group === key);
+    let done = false;
+    for (let i = 0; i < 5; i++) {
+      const set = { list: [], fine: [], ...(db.openings?.[key] || {}) };
+      const found = fillGaps(plain(list, account, contract), { [`${account}|${contract}`]: set.list }).find((g) => {
+        if (set.fine.includes(`${g.kind}|${g.first}`)) return false;
+        const row = rows.filter((r) => r.from < g.first).at(-1);
+        return row && row.price > 0 && same(row.qty, openedBefore(g)) && !list.some((f) => f.time >= row.from && f.time < g.first);
+      });
+      if (!found) break;
+      const row = rows.filter((r) => r.from < found.first).at(-1);
+      (db.openings ||= {})[key] = { ...set, list: [...set.list, { qty: row.qty, price: row.price, time: row.from, auto: true }] };
+      done = true;
+    }
+    return done;
+  }
+  /** Keeps what the broker says is held, as it changes. `accounts`: the ones that were in sync, so nothing held means flat. */
+  function noteHeld(source, accounts, positions) {
+    const at = new Date().toISOString(), held = db.held ||= {}, now = new Map();
+    for (const p of positions) {
+      const account = String(p.account || '').trim(), contract = String(p.symbol || '').trim(), qty = num(p.qty), price = num(p.price);
+      if (account && contract && accounts.includes(account) && qty && price > 0) now.set(`${source}|${account}|${contract}`, { account, contract, qty, price });
+    }
+    for (const key of Object.keys(held)) {
+      const [src, account] = key.split('|');
+      if (src === source && accounts.includes(account) && !now.has(key)) now.set(key, { qty: 0, price: 0 });
+    }
+    for (const [key, p] of now) {
+      const rows = held[key] ||= [], last = rows.at(-1);
+      if (last && same(last.qty, p.qty) && (!p.qty || same(last.price, p.price))) { last.to = at; continue; }
+      rows.push({ qty: p.qty, price: p.price, from: at, to: at });
+      if (rows.length > 60) rows.shift();
+    }
   }
   /** Your answer for one of those: what was open before, "that's right as it is", or undo your answer. */
   function setOpening(b) {
@@ -115,6 +163,8 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
     const list = Object.values(db.fills).filter((f) => f.group === key);
     if (!list.length) throw new Error('No fills from this market.');
     const set = { list: [], fine: [], ...(db.openings?.[key] || {}) };
+    // Once you have answered yourself, nothing is filled in for you on this market again.
+    set.hands = true;
     if (b.clear) set.list = [];
     else {
       const g = gaps().find((x) => x.source === source && x.account === account && x.contract === contract && x.kind === b.kind && x.first === b.first);
@@ -151,12 +201,14 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
       const gross = pv ? (t.exitPrice - t.entryPrice) * (t.direction === 'Long' ? 1 : -1) * pv * t.qty : NaN;
       const rec = {
         id, source, kind: 'trade', account, contract, symbol: t.symbol, direction: t.direction, qty: t.qty,
-        entry: t.entry, exit: t.exit, entryPrice: t.entryPrice, exitPrice: t.exitPrice, fees: t.fees, fills: t.fills,
+        entry: t.entry, exit: t.exit, entryPrice: t.entryPrice, exitPrice: t.exitPrice, fees: t.fees, fills: t.fills, ...(t.feeFrom ? { feeFrom: t.feeFrom } : {}),
         pnl: Number.isFinite(gross) ? Math.round((gross - t.fees) * 100) / 100 : null, needsMultiplier: !pv,
       };
       const prev = db.trades[id];
-      const same = prev && !prev.removed && ['qty', 'exit', 'entryPrice', 'exitPrice', 'fees', 'pnl', 'fills'].every((k) => prev[k] === rec[k]);
-      if (!same) db.trades[id] = { ...rec, seq: ++db.seq };
+      const unchanged = prev && !prev.removed && ['qty', 'exit', 'entryPrice', 'exitPrice', 'fees', 'pnl', 'fills'].every((k) => prev[k] === rec[k]);
+      if (!unchanged) db.trades[id] = { ...rec, seq: ++db.seq };
+      // Only the fee's source is new: kept here without sending the trade again, which would undo a fee you corrected.
+      else if (rec.feeFrom) prev.feeFrom = rec.feeFrom;
     }
     // trades that no longer exist (an earlier fill arrived late and changed the pairing)
     for (const [id, t] of Object.entries(db.trades)) {
@@ -187,15 +239,15 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
       const id = db.fills[originalId] && db.fills[originalId].account !== account
         ? JSON.stringify([source, account, originalId]) : originalId;
       const group = `${source}|${account}|${contract}`;
-      const rec = { id, group, account, contract, root: rootSymbol(contract), time, side, qty: Math.abs(rawQty), price, commission: Math.abs(num(f.commission ?? f.fee ?? f.fees)) || 0, pointValue: num(f.pointValue ?? f.multiplier) || undefined, spot: f.spot === true || undefined, closes: num(f.closes) > 0 ? num(f.closes) : undefined };
+      const rec = { id, group, account, contract, root: rootSymbol(contract), time, side, qty: Math.abs(rawQty), price, commission: Math.abs(num(f.commission ?? f.fee ?? f.fees)) || 0, feeSource: FEE_SOURCES.has(f.feeSource) ? f.feeSource : undefined, pointValue: num(f.pointValue ?? f.multiplier) || undefined, spot: f.spot === true || undefined, closes: num(f.closes) > 0 ? num(f.closes) : undefined };
       const prev = db.fills[id];
-      if (prev && prev.time === rec.time && prev.qty === rec.qty && prev.price === rec.price && prev.commission === rec.commission && prev.side === rec.side && prev.pointValue === rec.pointValue) { result.duplicates++; return; }
+      if (prev && prev.time === rec.time && prev.qty === rec.qty && prev.price === rec.price && prev.commission === rec.commission && prev.feeSource === rec.feeSource && prev.side === rec.side && prev.pointValue === rec.pointValue) { result.duplicates++; return; }
       db.fills[id] = rec;
       groups.add(`${account}\u0000${contract}`);
       result.fills++;
     });
     let open = 0;
-    for (const g of groups) { const [a, c] = g.split('\u0000'); open += repair(source, a, c); }
+    for (const g of groups) { const [a, c] = g.split('\u0000'); matchHeld(source, a, c); open += repair(source, a, c); }
     result.openPositions = open;
 
     for (const [i, t] of (body.trades || []).entries()) {
@@ -229,7 +281,11 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
       const prev = s.heartbeat || {};
       const platform = body.platform ?? body.heartbeat?.platform ?? prev.platform, version = body.version ?? body.heartbeat?.version ?? prev.version;
       // heartbeats merge per account, so two copies of an add-on (one per account) don't wipe each other's balances
-      if (body.heartbeat && typeof body.heartbeat === 'object') setHeartbeat(source, { ...body.heartbeat, platform, version, at: new Date().toISOString() });
+      if (body.heartbeat && typeof body.heartbeat === 'object') {
+        const { positions, positionsFor, ...beat } = body.heartbeat;
+        if (Array.isArray(positions) && Array.isArray(positionsFor)) noteHeld(source, positionsFor.map((a) => String(a).trim()), positions);
+        setHeartbeat(source, { ...beat, platform, version, at: new Date().toISOString() });
+      }
       else s.heartbeat = { ...prev, platform, version, at: prev.at || new Date().toISOString() };
     }
     if (result.fills || result.trades) log(`[connect] ${source}: +${result.fills} fills, +${result.trades} trades`);
@@ -362,6 +418,7 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
         for (const [k, f] of Object.entries(db.fills)) if (f.group.startsWith(`${src}|`)) delete db.fills[k];
         for (const [k, t] of Object.entries(db.trades)) if (t.source === src) db.trades[k] = { id: k, source: src, removed: true, seq: ++db.seq };
         for (const k of Object.keys(db.openings || {})) if (k.startsWith(`${src}|`)) delete db.openings[k];
+        for (const k of Object.keys(db.held || {})) if (k.startsWith(`${src}|`)) delete db.held[k];
         delete db.sources[src];
         save();
         return send(res, 200, { ok: true });

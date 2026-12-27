@@ -28,6 +28,46 @@ export function withdrawnFrom(state, accountId, at = null, off = null) {
   return Math.abs(off - sure - maybe) < Math.abs(off - sure) ? sure + maybe : sure;
 }
 
+/** Each account's last balance of every day, with when it first showed: { account: [{ d, at, b }] }, oldest first. */
+export function logBalance(log, account, balance, at) {
+  const d = String(at || '').slice(0, 10), rows = log[account] || [], last = rows[rows.length - 1];
+  if (!d || !Number.isFinite(balance) || (last && (last.b === balance || at < last.at))) return log;
+  const row = { d, at, b: balance };
+  return { ...log, [account]: [...(last?.d === d ? rows.slice(0, -1) : rows), row].slice(-500) };
+}
+
+const minutesLater = (at, m) => { const t = new Date(`${String(at).slice(0, 19)}Z`); return new Date(+t + m * 60000).toISOString().slice(0, 19); };
+const dayGap = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
+/** A payout that explains a drop: the same money before the split, or, when only what you received is known, a normal split of it. */
+const explains = (p, drop) => (Number(p.gross) > 0 ? Math.abs(Number(p.gross) - drop) <= Math.max(2, drop * 0.01)
+  : Number(p.amount) >= drop * 0.7 && Number(p.amount) <= drop * 1.01);
+/**
+ * Falls in an account's balance that its trades don't explain, newest first: { accountId, d, amount, payout }.
+ * A paid payout that explains one takes it off the list; `payout` is a pending one that would. `today` is left alone while it is being traded.
+ */
+export function balanceDrops(state, today) {
+  const out = [], skip = new Set(state.settings.notPayouts || []);
+  for (const a of state.accounts) {
+    const rows = state.settings.sync?.balanceLog?.[a.id] || [];
+    if (rows.length < 2) continue;
+    const trades = state.trades.filter((t) => t.accountId === a.id), free = (state.payouts || []).filter((p) => p.accountId === a.id && p.fromBalance !== false && p.status !== 'Rejected');
+    for (let i = 1; i < rows.length; i++) {
+      const from = minutesLater(rows[i - 1].at, 2), to = minutesLater(rows[i].at, 2), day = rows[i].d;
+      if (day === today && trades.some((t) => String(t.exit || t.entry).slice(0, 10) === today)) continue;
+      const traded = trades.filter((t) => { const x = String(t.exit || t.entry); return x > from && x <= to; }).reduce((s, t) => s + (Number(t.pnl) || 0), 0);
+      const amount = Math.round((rows[i - 1].b + traded - rows[i].b) * 100) / 100;
+      if (amount < 50) continue;
+      const near = (p, before, after) => { const g = dayGap(String(p.date || day).slice(0, 10), day); return g <= before && g >= -after; };
+      const paid = free.findIndex((p) => p.status === 'Paid' && near(p, 14, 14) && explains(p, amount));
+      if (paid >= 0) { free.splice(paid, 1); continue; }
+      if (skip.has(`${a.id}|${day}`)) continue;
+      const waiting = free.findIndex((p) => p.status === 'Pending' && near(p, 45, 7) && explains(p, amount));
+      out.push({ accountId: a.id, d: day, amount, payout: waiting >= 0 ? free.splice(waiting, 1)[0] : null });
+    }
+  }
+  return out.sort((x, y) => y.d.localeCompare(x.d));
+}
+
 /** { live, at, tradeNet, pnl, gap, paidOut } for one account, or null when there's no live balance (or it's turned off). */
 export function accountBalanceInfo(state, accountId) {
   if (state.settings.balancePnl === false) return null;

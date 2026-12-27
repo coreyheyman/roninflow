@@ -23,7 +23,7 @@ const DIARY = ['notes', 'pre', 'post', 'mood', 'moodAfter', 'execution', 'images
 const IMAGE = ['id', 'caption', 'size', 'addedAt'];
 const REVIEW = ['answers', 'completedAt', 'updatedAt', 'goal'];
 const ACCOUNT = ['initial', 'profitTarget', 'maxDrawdown', 'ddType', 'ddLock', 'dailyLossLimit', 'market', 'phase', 'plan', 'status', 'createdAt'];
-const SETTINGS = ['acctLimits', 'chartColors', 'currency', 'dashLayouts', 'dashboards', 'dashboardWidgets', 'dashView', 'diaryChart', 'ecView', 'execTf', 'hideBreached', 'playbook', 'privacy', 'reviewChart', 'risk', 'riskProfiles', 'theme', 'migrations', 'timeZone', 'homeTimeZone'];
+const SETTINGS = ['acctLimits', 'chartColors', 'currency', 'dashLayouts', 'dashboards', 'dashboardWidgets', 'dashView', 'diaryChart', 'ecView', 'execTf', 'hideBreached', 'playbook', 'privacy', 'scoreWeights', 'reviewChart', 'risk', 'riskProfiles', 'theme', 'migrations', 'timeZone', 'homeTimeZone'];
 const FILL = ['time', 'price', 'qty', 'side', 'type'];
 
 const pick = (o, keys) => { const out = {}; for (const k of keys) if (o && o[k] !== undefined) out[k] = o[k]; return out; };
@@ -84,7 +84,8 @@ export function sanitizeState(state, scope = { kind: 'all' }, opts = {}) {
   out.accounts = (s.accounts || []).map((a) => ({ ...pick(a, ACCOUNT), id: alias.get(a.id), name: alias.get(a.id) }));
   out.trades = (s.trades || []).map((t) => ({ ...pick(t, TRADE), accountId: mapId(t.accountId), fills: Array.isArray(t.fills) ? t.fills.map((f) => pick(f, FILL)) : undefined,
     screenshots: opts.noShots ? [] : (t.screenshots || []).map(shotOut).filter(Boolean) }));
-  out.diary = Object.fromEntries(Object.entries(s.diary || {}).map(([d, e]) => [d, { ...pick(clone(e) || {}, DIARY), images: opts.noShots ? [] : (Array.isArray(e?.images) ? e.images : []).map((x) => pick(x, IMAGE)) }]));
+  out.diary = Object.fromEntries(Object.entries(s.diary || {}).map(([d, e]) => [d, { ...pick(clone(e) || {}, DIARY), images: opts.noShots ? [] : (Array.isArray(e?.images) ? e.images : []).map((x) => pick(x, IMAGE)),
+    ...(Array.isArray(e?.missed) ? { missed: e.missed.map((m) => ({ ...clone(m), images: opts.noShots ? [] : (Array.isArray(m?.images) ? m.images : []).map((x) => pick(x, IMAGE)) })) } : {}) }]));
   out.reviews = Object.fromEntries(Object.entries(s.reviews || {}).map(([k, v]) => [k, pick(clone(v) || {}, REVIEW)]));
   out.strategies = (out.strategies || []).map(({ media, ...x }) => ({ ...x, media: opts.noShots ? [] : media || [] }));
   const st = s.settings || {};

@@ -681,6 +681,8 @@ export function makeEngine() {
     // Keep replay inputs out of parameter sweeps and Monte Carlo runs.
     const capture = range => {
       const result = run(d, spec, P, range, {capture: true});
+      // When the bar behind each trade closed, so a fill can be traced to its signal.
+      for (const trade of result.trades) if (trade.replay?.start > 0) trade.s = d.t[trade.replay.start - 1] + 60;
       for (const trade of result.trades.slice(-300)) {
         const r = trade.replay;
         r.bars = [];

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ShotEditor from './ShotEditor';
-import { ImagePlus, X, ChevronLeft, ChevronRight, Trash, Download, Maximize, MessageCircle, ZoomIn, ZoomOut, FolderSync, PenLine } from 'lucide-react';
+import { ImagePlus, X, ChevronLeft, ChevronRight, Trash, Download, Maximize, MessageCircle, ZoomIn, ZoomOut, FolderSync, PenLine, ArrowRightLeft } from 'lucide-react';
 import { saveImage, imageUrl, deleteImage } from '../lib/imageStore';
 import { IS_VIEWER } from '../lib/shareMode';
 import { IS_DEMO } from '../lib/demoMode';
-import { useToast } from './ui';
+import { Popover, useToast } from './ui';
 
-function Thumb({ img, onOpen, onDelete, onCaption, onAsk, reading }) {
+function Thumb({ img, onOpen, onDelete, onCaption, onAsk, reading, moveTo = [], onMove }) {
   const [url, setUrl] = useState(null);
   useEffect(() => { let live = true; imageUrl(img.id).then((u) => live && setUrl(u)); return () => { live = false; }; }, [img.id]);
   return (
@@ -19,6 +19,9 @@ function Thumb({ img, onOpen, onDelete, onCaption, onAsk, reading }) {
       <div className="row gap6" style={{ padding: '8px 10px' }}>
         <input className="grow" value={img.caption || ''} placeholder={reading ? 'Reading instrument…' : 'Add a caption…'} onChange={(e) => onCaption(e.target.value)} style={{ background: 'transparent', border: 0, outline: 'none', fontSize: 12.5 }} />
         {onAsk && url && <button className="icon-btn" style={{ width: 24, height: 24 }} title="Ask coach about this chart" onClick={() => onAsk(url, img.caption)}><MessageCircle size={13} /></button>}
+        {onMove && moveTo.length > 0 && <Popover portal align="right" width={260} trigger={({ toggle }) => <button className="icon-btn" style={{ width: 24, height: 24 }} title="Move to a trade" onClick={toggle}><ArrowRightLeft size={13} /></button>}>
+          {(close) => <div style={{ maxHeight: 240, overflow: 'auto' }}>{moveTo.map((m) => <button key={m.id} className="pop-item" onClick={() => { close(); onMove(img.id, m.id); }}>{m.label}</button>)}</div>}
+        </Popover>}
         <button className="icon-btn" style={{ width: 24, height: 24 }} title="Delete" onClick={onDelete}><Trash size={13} /></button>
       </div>
     </div>
@@ -163,7 +166,7 @@ export function Lightbox({ images, index, onClose, onIndex, onAsk, onEdit }) {
 }
 
 /** Chart screenshot gallery. images: [{id,name,caption,addedAt}] stored on the diary entry; files in IndexedDB. */
-export default function Gallery({ images = [], onChange, onAsk, autoCaption }) {
+export default function Gallery({ images = [], onChange, onAsk, autoCaption, moveTo, onMove }) {
   const [drag, setDrag] = useState(false);
   const [open, setOpen] = useState(-1);
   const [busy, setBusy] = useState(false);
@@ -251,6 +254,8 @@ export default function Gallery({ images = [], onChange, onAsk, autoCaption }) {
             img={img}
             onOpen={() => setOpen(i)}
             onAsk={onAsk}
+            moveTo={moveTo}
+            onMove={IS_VIEWER ? undefined : onMove}
             reading={reading.has(img.id)}
             onCaption={(caption) => onChange(images.map((x) => (x.id === img.id ? { ...x, caption } : x)))}
             onDelete={async () => { await deleteImage(img.id); if (img.orig && img.orig !== img.id) deleteImage(img.orig).catch(() => {}); onChange(images.filter((x) => x.id !== img.id)); }}

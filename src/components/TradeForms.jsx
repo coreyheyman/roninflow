@@ -1,3 +1,4 @@
+import { feeWords } from '../lib/tradeHealth';
 import { linkedTrades, shareTargets } from '../lib/linkedTrades';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -11,7 +12,7 @@ import { Lightbox } from './Gallery';
 import { shotSrc } from '../lib/shotMatch';
 import { IS_VIEWER } from '../lib/shareMode';
 import ExecChart from './ExecChart';
-import { AroundTrade, Decisions, OrderTrail, PlanFields, RuleCheck, ShotFacts } from './TradeRecord';
+import { AroundTrade, BeforeAfter, Decisions, FxLine, OrderTrail, PlanFields, RollLink, RuleCheck, ShotFacts } from './TradeRecord';
 import { askCoachAboutImage } from '../lib/askCoach';
 import { buildReviewContext } from '../lib/coach';
 
@@ -321,7 +322,7 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
             <Stat k="Entered" v={t.entry ? <span title={fmtDateTime(t.entry)}>{fmtDate(t.entry)}<br /><span className="muted" style={{ fontSize: 12.5 }}>{fmtTime12(t.entry)}</span></span> : <span className="muted2">—</span>} />
             <Stat k="Exited" v={t.exit ? <span title={fmtDateTime(t.exit)}>{fmtDate(t.exit)}<br /><span className="muted" style={{ fontSize: 12.5 }}>{fmtTime12(t.exit)}</span></span> : <span className="muted2">Open</span>} />
             <Stat k="Hold time" v={<span className="row gap6"><Clock size={13} />{fmtHold(holdSeconds(t))}</span>} />
-            <Stat k="Fees" v={<Money v={t.fees || 0} />} />
+            <Stat k="Fees" v={<><Money v={t.fees || 0} />{t.feeFrom && <div className="muted" style={{ fontSize: 12 }}>from {feeWords(t.feeFrom)}</div>}</>} />
             <Stat k="Account" v={<span className="truncate" style={{ display: 'block' }}>{acct?.name || t.accountId}</span>} />
             {t.plan && <>
               <Stat k="Stop loss" v={t.plan.sl0 == null ? <span className="muted2">None</span> : <span title={t.plan.slMoves ? `First placed at ${fmtPx(t.plan.sl0)}, moved ${t.plan.slMoves}× to ${fmtPx(t.plan.slLast)}` : 'Where you placed your stop'}>{fmtPx(t.plan.sl0)}{t.plan.slMoves > 0 && <span className="muted" style={{ fontSize: 11.5 }}> → {fmtPx(t.plan.slLast)} ({t.plan.slMoves}×)</span>}</span>} />
@@ -344,6 +345,8 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
               </div>
             </div>
           )}
+          <FxLine t={t} />
+          <RollLink t={t} />
           <OrderTrail t={t} />
           <AroundTrade t={t} />
           <PlanFields t={t} up={up} />
@@ -375,9 +378,9 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
           </div>
           <Decisions t={t} up={up} />
           <div className="field">
-            <label className="label row between"><span>Screenshots</span>
-              <button className="btn xs" data-edit onClick={() => fileRef.current?.click()}><ImagePlus size={13} /> Add</button>
-            </label>
+            <div className="label row between"><span>Screenshots</span>
+              <span className="row gap6"><BeforeAfter t={t} /><button className="btn xs" data-edit onClick={() => fileRef.current?.click()}><ImagePlus size={13} /> Add</button></span>
+            </div>
             <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={addShots} />
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2,1fr)', gap: 8 }}>
               {(t.screenshots || []).map((shot, i) => { const src = shotSrc(shot); return (

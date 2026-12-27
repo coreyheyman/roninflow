@@ -11,6 +11,8 @@ import { accountBalanceInfo } from '../lib/balance';
 import { accountDrawdown, DD_TYPES, ddTypeOf, ddTypeLabel, floorSeries } from '../lib/accountDD';
 import { profilesOf, riskSourceOf, matchingProfiles } from '../lib/playbook';
 import { PARTNERS, guessFirm } from '../lib/partners';
+import PastCurrency from '../components/PastCurrency';
+import { PayoutRulesModal } from '../components/PayoutRules';
 import PartnerDeals, { PartnerHint, useDeals } from '../components/PartnerDeals';
 
 const AcctLogo = ({ name = '' }) => <div className="acct-logo">{(name.match(/[A-Za-z]/) || ['A'])[0].toUpperCase()}</div>;
@@ -165,6 +167,7 @@ function AccountForm({ open, onClose, account }) {
 function AccountMenu({ a, onEdit, onDelete }) {
   const { setSetting, updateAccount } = useStore();
   const [costOpen, setCostOpen] = useState(false);
+  const [more, setMore] = useState(''); // 'rules' | 'currency'
   return (
     <>
     <Popover align="right" trigger={({ toggle }) => <button className="icon-btn" data-edit style={{ borderRadius: 'var(--r)', border: '1px solid var(--border-2)', width: 26, height: 26 }} onClick={(e) => { e.stopPropagation(); toggle(); }}><EllipsisVertical size={15} /></button>}>
@@ -175,6 +178,8 @@ function AccountMenu({ a, onEdit, onDelete }) {
           <button className="pop-item" onClick={() => { close(); onEdit(); }}><Pencil size={14} /> Edit</button>
           <button className="pop-item" onClick={() => { close(); setCostOpen(true); }}><Receipt size={14} /> {accountCost(a) ? `Account cost · ${fmtMoney(accountCost(a), { dp: 0 })}` : 'Add account cost'}</button>
           <button className="pop-item" onClick={() => { close(); navigate(`payouts?account=${encodeURIComponent(a.id)}&add=1`); }}><HandCoins size={14} /> Add payout</button>
+          <button className="pop-item" onClick={() => { close(); setMore('rules'); }}><Target size={14} /> Payout rules</button>
+          <button className="pop-item" onClick={() => { close(); setMore('currency'); }}><RefreshCw size={14} /> Trades in another currency</button>
           <div className="pop-sep" />
           <div className="muted" style={{ fontSize: 11.5, padding: '4px 10px' }}>Status</div>
           {STATUSES.map((s) => <button key={s} className="pop-item" onClick={() => { updateAccount(a.id, { status: s }); close(); }}><span style={{ width: 14 }}>{a.status === s && <Check size={14} />}</span>{s}</button>)}
@@ -183,6 +188,7 @@ function AccountMenu({ a, onEdit, onDelete }) {
         </div>
       )}
     </Popover>
+    {more && <div onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>{more === 'rules' ? <PayoutRulesModal accountId={a.id} onClose={() => setMore('')} /> : <PastCurrency account={a} onClose={() => setMore('')} />}</div>}
     {costOpen && <div onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}><CostModal account={a} onClose={() => setCostOpen(false)} /></div>}
     </>
   );

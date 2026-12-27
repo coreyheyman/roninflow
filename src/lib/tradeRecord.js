@@ -1,6 +1,7 @@
 // What a trade's record can prove: the plan as it was written, who changed each order, how it ended, and how sure the
 // journal is about each screenshot. Nothing here fills a gap with a guess: what isn't recorded is named as missing.
 import { symbolRoot, sameTrade } from './linkedTrades.js';
+import { wallClock } from './stats.js';
 
 const wall = (iso) => Date.parse(iso);
 const isStop = (type) => /stop/i.test(String(type || ''));
@@ -117,4 +118,46 @@ export function moveShot(trades, fromId, toId, key) {
     if (t.id === toId) return { ...t, screenshots: (t.screenshots || []).some((s) => shotKey(s) === key) ? t.screenshots : [...(t.screenshots || []), shot], shotInfo: { ...(t.shotInfo || {}), [key]: info } };
     return t;
   });
+}
+
+/** Whether a picture shows the chart before the trade or after it: what you picked, else from when it was taken. */
+export function shotRole(t, shot) {
+  const info = t.shotInfo?.[shotKey(shot)];
+  if (info?.role) return info.role === 'none' ? null : info.role;
+  if (!info?.at) return null;
+  const at = String(wallClock(info.at) || '').slice(0, 19), day = String(t.entry).slice(0, 10);
+  if (at.slice(0, 10) !== day) return null;
+  return at < String(t.entry).slice(0, 19) ? 'before' : t.exit && at > String(t.exit).slice(0, 19) ? 'after' : null;
+}
+export const setShotRole = (t, shot, role) => { const key = shotKey(shot); return { shotInfo: { ...(t.shotInfo || {}), [key]: { ...(t.shotInfo?.[key] || {}), role } } }; };
+/** The two pictures to put next to each other: the last one before the entry and the first one after the exit. */
+export function shotPair(t) {
+  const of = (role) => (t.screenshots || []).filter((s) => shotRole(t, s) === role), at = (s) => t.shotInfo?.[shotKey(s)]?.at || 0;
+  const before = of('before').sort((a, b) => at(b) - at(a))[0], after = of('after').sort((a, b) => at(a) - at(b))[0];
+  return before && after ? { before, after } : null;
+}
+
+const fileId = (url) => String(url || '').match(/^\/api\/data\/images\/(img_[a-z0-9_]{4,60})$/i)?.[1] || null;
+/** Only a picture saved as its own file can move between a trade and a day. */
+export const canMoveToDay = (shot) => !!fileId(typeof shot === 'string' ? shot : shot?.src) && (typeof shot === 'string' || !shot?.orig || !!fileId(shot.orig));
+/** Put a trade's picture on a diary day. It leaves every trade that shows it, because deleting it from the day deletes the file. */
+export function shotToDay(state, tradeId, shot, day) {
+  const key = shotKey(shot), t = state.trades.find((x) => x.id === tradeId), info = t?.shotInfo?.[key];
+  if (!t || !canMoveToDay(shot) || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return state;
+  const id = fileId(typeof shot === 'string' ? shot : shot.src), images = state.diary?.[day]?.images || [];
+  const img = { id, name: info?.name || 'screenshot.png', caption: '', addedAt: new Date().toISOString(), ...(info?.at ? { takenAt: info.at } : {}), ...(shot.orig ? { orig: fileId(shot.orig), annot: shot.annot || null } : {}) };
+  const trades = state.trades.map((x) => {
+    if (!(x.screenshots || []).some((s) => shotKey(s) === key)) return x;
+    const { [key]: _gone, ...shotInfo } = x.shotInfo || {};
+    return { ...x, screenshots: x.screenshots.filter((s) => shotKey(s) !== key), shotInfo };
+  });
+  return { ...state, trades, diary: { ...state.diary, [day]: { ...(state.diary?.[day] || {}), images: images.some((x) => x.id === id) ? images : [...images, img] } } };
+}
+/** Put a diary day's picture on a trade, with its drawings. */
+export function dayShotToTrade(state, day, imageId, tradeId) {
+  const images = state.diary?.[day]?.images || [], img = images.find((x) => x.id === imageId);
+  if (!img || !state.trades.some((t) => t.id === tradeId)) return state;
+  const link = (id) => `/api/data/images/${id}`, shot = img.annot ? { src: link(img.id), orig: link(img.orig || img.id), annot: img.annot } : link(img.id), key = shotKey(shot);
+  return { ...state, diary: { ...state.diary, [day]: { ...state.diary[day], images: images.filter((x) => x.id !== imageId) } },
+    trades: state.trades.map((t) => (t.id !== tradeId || (t.screenshots || []).some((s) => shotKey(s) === key) ? t : { ...t, screenshots: [...(t.screenshots || []), shot], shotInfo: { ...(t.shotInfo || {}), [key]: { name: img.name, ...(img.takenAt ? { at: img.takenAt } : {}) } } })) };
 }

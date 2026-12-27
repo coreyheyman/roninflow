@@ -238,7 +238,7 @@ export function convert(rows, opts) {
 }
 
 /** Identity of a trade for de-duplication: to the second, with prices and P&L to the cent. */
-export const fingerprint = (t) => [t.accountId, t.symbol, t.entry.slice(0, 19), t.exit.slice(0, 19), t.direction, Number(t.qty), Number(t.entryPrice || 0).toFixed(2), Number(t.exitPrice || 0).toFixed(2), Number(t.pnl).toFixed(2)].join('|');
+export const fingerprint = (t) => [t.accountId, t.symbol, t.entry.slice(0, 19), t.exit.slice(0, 19), t.direction, Number(t.qty), Number(t.entryPrice || 0).toFixed(2), Number(t.exitPrice || 0).toFixed(2), Number(t.fx?.pnl ?? t.pnl).toFixed(2)].join('|');
 
 /** "APEX-50K-123456" → 50000 */
 export function guessInitial(name) {

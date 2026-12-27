@@ -1,8 +1,18 @@
 import { useMemo, useState } from 'react';
 import { compareRuns, rolling, sessionDate, snapshot } from '../lib/research';
 
-// One reference for each period in this window. Never copy trade history to preferences or sync.
+// One reference for each period, kept in this browser only. Trade history never goes to preferences or sync.
+const PINS='ronin.research.pins';
 const pins=new Map();
+try { for (const [k,v] of Object.entries(JSON.parse(localStorage.getItem(PINS) || '{}'))) if (Array.isArray(v?.trades) && Array.isArray(v?.sessions)) pins.set(k,v); } catch { /* start without references */ }
+/** False when it is too big or storage is full: the reference then lasts until the window reloads. */
+function savePins() {
+  try {
+    const text=JSON.stringify(Object.fromEntries(pins));
+    if (text.length>1500000) { localStorage.removeItem(PINS); return false; }
+    localStorage.setItem(PINS,text); return true;
+  } catch { return false; }
+}
 const money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'});
 const cash=n=>money.format(n);
 const pct=n=>n==null?'—':(n*100).toFixed(1)+'%';
@@ -30,6 +40,7 @@ export default function ResearchReport({desktop=false,period,symbol,name,setting
 function ReportBody({period,symbol,name,settings,trades,sessions,onTrade,button,desktop}){
   const [pinned,pin]=useState(()=>pins.get(period)?.symbol===symbol?pins.get(period):null);
   const [label,rename]=useState(name);
+  const [kept,setKept]=useState(true);
   const [cost,setCost]=useState('1');
   const [windowSize,setWindow]=useState(5);
   const [selection,select]=useState(null);
@@ -53,10 +64,10 @@ function ReportBody({period,symbol,name,settings,trades,sessions,onTrade,button,
   return <div style={{padding:12,border,borderRadius:7,marginTop:8}}>
     <div style={row}><b>{symbol} · {period}</b>
       <input style={{...field,width:142}} aria-label="Variant name" value={label} onChange={e=>rename(e.target.value)}/>
-      <button type="button" className={button} onClick={()=>{pins.set(period,current);pin(current);select(null);}}>{pinned?'Replace reference':'Pin as reference'}</button>
-      {pinned && <button className={button} type="button" onClick={()=>{pins.delete(period);pin(null);select(null);}}>Clear reference</button>}
+      <button type="button" className={button} onClick={()=>{pins.set(period,current);setKept(savePins());pin(current);select(null);}}>{pinned?'Replace reference':'Pin as reference'}</button>
+      {pinned && <button className={button} type="button" onClick={()=>{pins.delete(period);savePins();pin(null);select(null);}}>Clear reference</button>}
     </div>
-    <p>{pinned?'Only sessions with matching minutes, prices, volume and available order flow are compared.':'Pin this run, then test another variant on the same symbol in this window. The reference clears on reload.'}</p>
+    <p>{pinned?'Only sessions with matching minutes, prices, volume and available order flow are compared.':'Pin this run, then test another variant on the same symbol in this window. The reference stays on this computer until you clear it.'}{pinned && !kept && ' This reference is too large to keep, so it clears on reload.'}</p>
     <label>Extra round-trip cost per unit ($) <input style={field} type="number" min={0} step={0.01} value={cost} onChange={e=>setCost(e.target.value)}/></label>
     {result.error && <p role="alert">{result.error}</p>}
     {reports && <>

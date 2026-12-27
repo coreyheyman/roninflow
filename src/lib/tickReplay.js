@@ -104,3 +104,57 @@ export function replayTrade(trade, ticks, {latency=0, spread=0, ahead=0, partici
   const net=exited ? (exitValue-avg*exited)*dir*r.pv-(trade.fee||0)*exited/qty : null;
   return {entered,exited,avg,net,open:entered-exited,fills,stop,moves:moves.length};
 }
+
+const cents = n => Math.round(n*100)/100;
+/** Why a trade could not be checked, short enough to group by. */
+function reason(message) {
+  const m=String(message || '');
+  if (/differ from the backtest/.test(m)) return 'Recorded trades do not match the bars';
+  if (/missing minute|session break/i.test(m)) return 'A missing minute or session break';
+  if (/six hours/.test(m)) return 'Longer than six hours';
+  return m.replace(/\.? No bar estimates substituted\.?$/,'').slice(0,140) || 'Recorded trades are unavailable';
+}
+/**
+ * Every trade of a backtest through its recorded trades, one after another. The backtest itself never changes.
+ * `load(from,to)` returns {ticks,source}. Nothing is estimated: a trade without a complete tape is counted, with its reason.
+ * `same` counts trades within a cent, `flipped` winners that became losers or the reverse.
+ */
+export async function replayAll(trades, config, load, {signal, onProgress} = {}) {
+  const out={total:trades.length,done:0,checked:0,unfilled:0,partial:0,backtest:0,ticks:0,same:0,better:0,worse:0,flipped:0,
+    dual:0,dualBacktest:0,dualTicks:0,missing:{},sources:[],rows:[],stopped:false};
+  const sources=new Set();
+  for (const trade of trades) {
+    if (signal?.aborted) { out.stopped=true; break; }
+    const row={e:trade.e,d:trade.d,pnl:trade.pnl,net:null,why:''};
+    try {
+      const bars=trade.replay?.bars;
+      if (!bars?.length) throw Error(trade.x-trade.e>=21600 ? 'Longer than six hours' : 'Older than the latest 300 trades');
+      const data=await load(bars[0][0],bars.at(-1)[0]+60);
+      const r=replayTrade(trade,data.ticks,config);
+      sources.add(data.source);
+      if (r.open>0) { out.partial++; row.why='Exit not completed'; }
+      else {
+        // An entry the tape never fills is a trade that would not have happened.
+        const net=r.entered ? cents(r.net) : 0;
+        if (!r.entered) { out.unfilled++; row.why='Entry never filled'; }
+        else if (r.entered<trade.q) row.why='Filled '+r.entered+' of '+trade.q;
+        row.net=net;
+        out.checked++; out.backtest+=trade.pnl; out.ticks+=net;
+        const diff=net-trade.pnl;
+        if (Math.abs(diff)<0.011) out.same++; else if (diff>0) out.better++; else out.worse++;
+        if (net*trade.pnl<0) out.flipped++;
+        if (trade.ambiguous) { out.dual++; out.dualBacktest+=trade.pnl; out.dualTicks+=net; }
+      }
+    } catch (e) {
+      if (signal?.aborted) { out.stopped=true; break; }
+      row.why=reason(e.message);
+      out.missing[row.why]=(out.missing[row.why] || 0)+1;
+    }
+    out.rows.push(row);
+    out.done++;
+    onProgress?.(out.done,out.total);
+  }
+  for (const k of ['backtest','ticks','dualBacktest','dualTicks']) out[k]=cents(out[k]);
+  out.sources=[...sources];
+  return out;
+}

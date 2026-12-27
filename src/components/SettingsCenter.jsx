@@ -77,7 +77,7 @@ function General({ onCurrency, onPlaybook }) {
         <div className="lang-grid">
           {LANGS.map((l) => <button key={l.code} className={`chip no-i18n ${(state.settings.language || 'en') === l.code ? 'on' : ''}`} onClick={() => setSetting('language', l.code)}>{(state.settings.language || 'en') === l.code && <Check size={12} />}{l.label}</button>)}
         </div>
-        <span className="muted" style={{ fontSize: 12, marginTop: 6 }}>Menus, buttons and headings are translated; your own notes and some detailed text stay as written.</span>
+        <span className="muted" style={{ fontSize: 12, marginTop: 6 }}>Menus, buttons, dates and numbers follow your language; your own notes and some detailed text stay as written. To pick a number style yourself, open Language in the menu by your name.</span>
       </div>
       <div className="field">
         <label className="label">Your time zone</label>
@@ -86,6 +86,13 @@ function General({ onCurrency, onPlaybook }) {
           {ZONES.map((z) => <option key={z} value={z}>{z.replace(/_/g, ' ')}</option>)}
         </select>
         <span className="muted" style={{ fontSize: 12, marginTop: 6 }}>Trades from live sync, broker connections and imports with a time zone are recorded in this time zone, so session days stay the same on every device.</span>
+      </div>
+      <div className="field">
+        <label className="label">Count a trade on</label>
+        <div className="seg sm" style={{ alignSelf: 'flex-start' }}>
+          {[['close', 'The day it closed'], ['entry', 'The day it opened'], ['session', 'The futures session']].map(([v, l]) => <button key={v} type="button" className={(state.settings.dayBasis || 'close') === v ? 'on' : ''} onClick={() => setSetting('dayBasis', v)}>{l}</button>)}
+        </div>
+        <span className="muted" style={{ fontSize: 12, marginTop: 6 }}>{state.settings.dayBasis === 'entry' ? 'A trade held overnight counts on the day you opened it.' : state.settings.dayBasis === 'session' ? 'A session starts at 6 PM New York time, so a trade closed on Sunday evening counts for Monday.' : 'A trade counts on the calendar day its result became real.'} Used by every statistic, review and calendar. Prop firm drawdown, payouts and risk limits keep their own day.</span>
       </div>
       <div className="field">
         <label className="label">Weekends in calendars</label>

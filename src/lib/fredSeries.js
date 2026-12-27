@@ -263,6 +263,18 @@ export function valueAt(obs, date) {
   while (lo <= hi) { const m = (lo + hi) >> 1; if (obs[m][0] <= date) { ans = m; lo = m + 1; } else hi = m - 1; }
   return ans < 0 ? null : obs[ans][1];
 }
+/** Currencies a comparison can be priced in: FRED's rate, and whether it is quoted as dollars for one unit. */
+export const PRICE_IN = { EUR: ['DEXUSEU', true], GBP: ['DEXUSUK', true], JPY: ['DEXJPUS', false], CHF: ['DEXSZUS', false], CAD: ['DEXCAUS', false], AUD: ['DEXUSAL', true], NZD: ['DEXUSNZ', true], CNY: ['DEXCHUS', false] };
+/** Counted in dollars: prices, dollar amounts and US share indexes. Rates, spreads, counts and exchange rates are not. */
+export const inDollars = (id) => ['SP500', 'NASDAQCOM', 'NASDAQ100', 'DJIA'].includes(id) || ['usd', 'usdB'].includes(SERIES[id]?.unit);
+/** Dollar figures in another currency, each at that day's rate or the last one from the week before. Days without one are left out. */
+export function priceIn(obs, fx, perUnit) {
+  let i = -1;
+  return obs.flatMap(([d, v]) => {
+    while (i + 1 < fx.length && fx[i + 1][0] <= d) i++;
+    return i >= 0 && Date.parse(d) - Date.parse(fx[i][0]) <= 7 * DAY && fx[i][1] > 0 ? [[d, perUnit ? v / fx[i][1] : v * fx[i][1]]] : [];
+  });
+}
 const shiftDay = (date, days) => isoDay(Date.parse(`${date}T00:00:00Z`) + days * DAY);
 
 /** apply a series' scale and transform to raw [[date, value]] */

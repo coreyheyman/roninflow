@@ -2,7 +2,7 @@
 // Each journal trade remembers its connector record in `connId`; your tags, notes, ratings, reviews and
 // screenshots are never touched when the broker data updates.
 import { uid, pad, wallClock } from './stats.js';
-import { takesBalance } from './balance.js';
+import { takesBalance, logBalance } from './balance.js';
 import { guessInitial } from './importers.js';
 import { platformName } from './connectors.js';
 import { mergeTwins } from './twins.js';
@@ -44,7 +44,7 @@ export function applyConnectBatch(state, records, cursor, balances) {
       newAccounts.push(accountId);
     }
     if (acct.syncDisabled) { skipped++; continue; }
-    const broker = { accountId, symbol: r.symbol, contract: r.contract, direction: r.direction, qty: r.qty, entry: localIso(r.entry), exit: localIso(r.exit || r.entry), entryPrice: r.entryPrice, exitPrice: r.exitPrice, fees: r.fees, pnl: r.pnl };
+    const broker = { accountId, symbol: r.symbol, contract: r.contract, direction: r.direction, qty: r.qty, entry: localIso(r.entry), exit: localIso(r.exit || r.entry), entryPrice: r.entryPrice, exitPrice: r.exitPrice, fees: r.fees, pnl: r.pnl, ...(r.feeFrom ? { feeFrom: r.feeFrom } : {}) };
     const i = byConn.get(r.id);
     if (i !== undefined) {
       const old = trades[i];
@@ -66,7 +66,8 @@ export function applyConnectBatch(state, records, cursor, balances) {
     let j = -1;
     for (let idx=0;idx<trades.length;idx++) {
       const t=trades[idx];
-      if (!t.connId && t.accountId === accountId
+      // `sharedFrom`: added from another of your computers, whose broker feed may have named it differently.
+      if ((!t.connId || t.sharedFrom) && t.accountId === accountId
       && t.symbol === broker.symbol && t.direction === broker.direction && Number(t.qty) === Number(broker.qty)
       && (!t.contract || !broker.contract || t.contract === broker.contract)
       && Math.abs(Number(t.entryPrice) - Number(broker.entryPrice)) < 0.0001
@@ -76,7 +77,7 @@ export function applyConnectBatch(state, records, cursor, balances) {
         j=idx;
       }
     }
-    if (j >= 0) { trades[j] = { ...trades[j], connId: r.id }; byConn.set(r.id, j); linked++; continue; }
+    if (j >= 0) { trades[j] = { ...trades[j], connId: r.id, sharedFrom: undefined }; byConn.set(r.id, j); linked++; continue; }
     fresh.push({ id: uid('t'), ...broker, connId: r.id, source: r.source, tags: [], notes: '', rating: 0, reviewed: false, screenshots: [], strategyId: null });
     byConn.set(r.id, -1);
     added++;
@@ -86,12 +87,14 @@ export function applyConnectBatch(state, records, cursor, balances) {
   let syncSettings = state.settings.sync;
   if (balances?.length) {
     const b = { ...(syncSettings?.balances || {}) };
+    let log = syncSettings?.balanceLog || {};
     for (const x of balances) {
       if (!x.account || !takesBalance(state, x.account, x.balance)) continue; // $0 from a breached / closed account
+      log = logBalance(log, x.account, Number(x.balance), localIso(x.at || new Date()));
       const eq = Number(x.balance) + (Number(x.openPnl) || 0);
       b[x.account] = { ...x, peakEquity: Math.max(Number(b[x.account]?.peakEquity) || 0, eq, Number(x.balance)) };
     }
-    syncSettings = { ...syncSettings, balances: b };
+    syncSettings = { ...syncSettings, balances: b, balanceLog: log };
     // a brand-new account: take its starting balance from the live balance minus the trades we know about,
     // so balance-based P&L starts out matching the trades (edit it on the Accounts page if you know the real one)
     for (const id of newAccounts) {

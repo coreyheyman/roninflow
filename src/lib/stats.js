@@ -156,8 +156,27 @@ export const sortByEntry = (trades, dir = 'desc') =>
 // Journal timestamps are local ISO strings. Stable sort preserves source order at equal times.
 // Legacy manual records may only have an entry date.
 export const closedAt = (t) => t.exit || t.entry;
-/** The day a trade counts for everywhere in the journal: the day it closed, when its result became real. */
-export const closeDay = (t) => String(closedAt(t) || '').slice(0, 10);
+/** The calendar day a trade closed, whatever the statistics are set to. Prop firm rules and payouts always use it. */
+export const closedOn = (t) => String(closedAt(t) || '').slice(0, 10);
+let dayBasis = 'close';
+/** Which day statistics put a trade on: 'close' (when its result became real), 'entry', or 'session' (the futures day, from 6 PM New York). */
+export const setDayBasis = (v) => { dayBasis = v === 'entry' || v === 'session' ? v : 'close'; };
+const nyShift = new Map(); // your day → minutes from your clock to New York's
+function sessionDay(at) {
+  const day = at.slice(0, 10);
+  if (at.length < 16) return day;
+  const key = `${homeTimeZone()}|${day}`;
+  if (!nyShift.has(key)) {
+    // Noon UTC of that day read on both clocks. Only the hours around a clock change could differ.
+    const noon = new Date(`${day}T12:00:00Z`);
+    const clock = (timeZone) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(noon).map((x) => [x.type, x.value])); return Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute); };
+    nyShift.set(key, (clock('America/New_York') - clock(homeTimeZone())) / 60000);
+  }
+  // New York time plus six hours turns 6 PM into the next day.
+  return new Date(Date.parse(`${at.slice(0, 16)}:00Z`) + (nyShift.get(key) + 360) * 60000).toISOString().slice(0, 10);
+}
+/** The day a trade counts for in every statistic and calendar. */
+export const closeDay = (t) => (dayBasis === 'entry' ? String(t.entry || closedAt(t) || '').slice(0, 10) : dayBasis === 'session' ? sessionDay(String(closedAt(t) || '')) : closedOn(t));
 export const sortByClose = (trades) => [...trades].sort((a,b) => closedAt(a).localeCompare(closedAt(b)));
 
 export function summarize(trades) {
@@ -205,10 +224,10 @@ export function dayScore(s) {
   return Math.max(0, Math.min(100, Math.round(v)));
 }
 
-export function groupByDay(trades) {
+export function groupByDay(trades, dayOf = closeDay) {
   const map = new Map();
   for (const t of trades) {
-    const k = dayKey(closedAt(t));
+    const k = dayOf(t);
     if (!map.has(k)) map.set(k, []);
     map.get(k).push(t);
   }
@@ -242,7 +261,7 @@ export function equityCurve(trades) {
 
 export function inRange(t, range) {
   if (!range || (!range.from && !range.to)) return true;
-  const k = dayKey(closedAt(t));
+  const k = closeDay(t);
   if (range.from && k < range.from) return false;
   if (range.to && k > range.to) return false;
   return true;

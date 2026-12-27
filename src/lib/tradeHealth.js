@@ -6,7 +6,7 @@ export const HEALTH = {
   twin: { label: 'Entered twice', fix: 'The same trade is recorded twice on one account. Delete one of them.' },
   math: { label: 'Result does not match its prices', fix: 'Entry, exit, size and fees do not add up to this result. Check the size and prices with your broker.' },
   opening: { label: 'No opening price', fix: 'This trade has a closing price but no opening one, so its result cannot be checked and its hold time is wrong. Add the entry from your broker statement.' },
-  fees: { label: 'No fees recorded', fix: 'Other trades on this account in this market have fees, so this one looks better than it was.' },
+  fees: { label: 'No fees recorded', fix: 'The broker sent no fee for these and no rate is set, or other trades on the account in this market have fees. They look better than they were.' },
 };
 
 const futures = (t) => { const s = String(t.symbol || ''); return /[/:]/.test(s.replace(/^\//, '')) ? null : rootSymbol(s); };
@@ -28,7 +28,19 @@ export function tradeHealth(trades) {
       // some imports store the result before fees, so either reading is right
       if (Math.abs(gross - t.pnl) > off && Math.abs(gross - (t.fees || 0) - t.pnl) > off) add(t, 'math');
     }
-    if (root && pv && !(t.fees > 0) && charged.has(`${t.accountId}|${root}`)) add(t, 'fees');
+    if (/missing/.test(t.feeFrom || '') || (root && pv && !(t.fees > 0) && charged.has(`${t.accountId}|${root}`))) add(t, 'fees');
   }
+  return out;
+}
+
+const FROM = { broker: 'your broker', set: 'the rates you entered', published: 'your firm’s published rates', default: 'the journal’s own rate', missing: 'no source' };
+/** Where a trade's fees came from, in words. Empty when it isn't known. */
+export const feeWords = (from) => String(from || '').split(',').filter((k) => FROM[k]).map((k) => FROM[k]).join(' and ');
+
+/** What to check before trusting a total made of these trades: [{ key, label, count }]. `gaps`: missing openings in the same accounts. */
+export function openProblems(trades, gaps = []) {
+  const health = tradeHealth(trades), out = [];
+  for (const [key, h] of Object.entries(HEALTH)) { const count = trades.filter((t) => health.get(t.id)?.includes(key)).length; if (count) out.push({ key, label: h.label, count }); }
+  if (gaps.length) out.push({ key: 'gaps', label: gaps.length === 1 ? 'Market with fills left unpaired' : 'Markets with fills left unpaired', count: gaps.length });
   return out;
 }
