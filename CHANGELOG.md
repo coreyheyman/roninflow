@@ -2,6 +2,10 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## 2.6.1
+
+- Choose Arabic (العربية) in the language menu for a right-to-left layout. Charts, symbols and prices keep their left-to-right order.
+
 ## 2.6.0
 
 **Statistics**

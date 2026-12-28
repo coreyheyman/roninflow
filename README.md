@@ -69,7 +69,7 @@ reviews and screenshots stay on your own machine.
   against it”) — that alert you in the top bar. Built-in rules read every line for free; your Trading Coach's AI can read the important ones.
 - **Private by design:** password protection, encrypted API keys, daily backups — nothing leaves your machine unless you
   connect a service yourself. (The Macro pages download public calendar, COT, options and news data; they send nothing about you.)
-- Windows, macOS, Linux and Docker; 16 languages, themes, works on your phone, one-click updates.
+- Windows, macOS, Linux and Docker; 17 languages, themes, works on your phone, one-click updates.
 
 ## Screenshots
 
