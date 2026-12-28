@@ -202,7 +202,7 @@ function Prices() {
       <div className="panel col gap6" style={{ padding: 14 }}>
         <div className="row between gap8" style={{ flexWrap: 'wrap' }}>
           <b style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>1 · Your platform add-on</b>
-          <div className="row gap8" style={{ marginLeft: 'auto' }}>
+          <div className="row gap8" style={{ marginInlineStart: 'auto' }}>
             {cfg.addon && (cfg.addonSymbols?.length ? <span className="badge pos-soft"><Check size={12} /> Receiving · {cfg.addonSymbols.length} symbol{cfg.addonSymbols.length === 1 ? '' : 's'}</span> : <span className="badge neutral">On · waiting for bars</span>)}
             <Switch on={!!cfg.addon} onChange={(v) => save({ addon: v })} />
           </div>
@@ -241,7 +241,7 @@ function Prices() {
       <div className="panel col gap8" style={{ padding: 14 }}>
         <div className="row between gap8" style={{ flexWrap: 'wrap' }}>
           <b style={{ fontWeight: 600 }}>2 · Databento <span className="muted" style={{ fontWeight: 400 }}>— CME futures</span></b>
-          <div className="row gap8" style={{ marginLeft: 'auto' }}>
+          <div className="row gap8" style={{ marginInlineStart: 'auto' }}>
             {cfg.databento && <span className="badge pos-soft"><Check size={12} /> Key saved</span>}
             <span title={cfg.databento ? '' : 'Save a key first'}><Switch on={!!cfg.databento && cfg.useDatabento} disabled={!cfg.databento || busy} onChange={(v) => save({ useDatabento: v })} /></span>
           </div>
@@ -252,7 +252,7 @@ function Prices() {
       <div className="panel col gap8" style={{ padding: 14 }}>
         <div className="row between gap8" style={{ flexWrap: 'wrap' }}>
           <b style={{ fontWeight: 600 }}>3 · Polygon <span className="muted" style={{ fontWeight: 400 }}>— stocks, crypto, forex</span></b>
-          <div className="row gap8" style={{ marginLeft: 'auto' }}>
+          <div className="row gap8" style={{ marginInlineStart: 'auto' }}>
             {cfg.polygon && <span className="badge pos-soft"><Check size={12} /> Key saved</span>}
             <span title={cfg.polygon ? '' : 'Save a key first'}><Switch on={!!cfg.polygon && cfg.usePolygon} disabled={!cfg.polygon || busy} onChange={(v) => save({ usePolygon: v })} /></span>
           </div>

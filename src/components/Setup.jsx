@@ -237,12 +237,12 @@ export default function Setup() {
           )}
 
           <div className="setup-foot">
-            {step > 0 ? <button className="btn" onClick={() => setStep(step - 1)}><ChevronLeft size={15} /> Back</button> : <span />}
+            {step > 0 ? <button className="btn" onClick={() => setStep(step - 1)}><ChevronLeft className="rtl-mirror" size={15} /> Back</button> : <span />}
             <div className="grow" />
             {!last && step > 0 && <button className="btn ghost" onClick={() => setStep(step + 1)}>Skip</button>}
             {last
               ? <button className="btn primary" disabled={busy} onClick={finish}><Check size={15} /> Finish setup</button>
-              : <button className="btn white" onClick={() => setStep(step + 1)}>Continue <ChevronRight size={15} /></button>}
+              : <button className="btn white" onClick={() => setStep(step + 1)}>Continue <ChevronRight className="rtl-mirror" size={15} /></button>}
           </div>
         </main>
       </div>

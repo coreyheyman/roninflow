@@ -184,7 +184,7 @@ a { color: inherit; text-decoration: none; }
 .topbar { height: 64px; flex-shrink: 0; display: flex; align-items: center; gap: 14px; padding: 0 24px; margin: 0 4px; border-bottom: 1px solid var(--border); }
 .topbar .crumbs { display: flex; align-items: center; gap: 10px; font-size: 14.5px; font-weight: 500; }
 .topbar .crumbs .dim { color: var(--muted); }
-[dir="rtl"] .crumbs .lucide-chevron-right { transform: scaleX(-1); }
+[dir="rtl"] .rtl-mirror { transform: scaleX(-1); }
 .icon-btn { width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--r); color: var(--muted); }
 .icon-btn:hover { color: var(--fg); background: var(--hover); }
 .icon-btn.active { color: var(--host-accent-text, var(--primary)); }
@@ -308,6 +308,10 @@ table.tbl { width: 100%; border-collapse: separate; border-spacing: 0; font-size
 .tbl .chk { width: 44px; padding: 0 0 0 16px; }
 .cbx { width: 16px; height: 16px; accent-color: var(--primary); cursor: pointer; }
 .pager { display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 12px 16px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--border); background: var(--card); }
+/* Keep page controls clear of the floating coach button. */
+@media (min-width: 761px) {
+  [dir="rtl"] .pager { padding-inline-end: 90px; }
+}
 
 /* ---------------- dashboard ---------------- */
 .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; margin-bottom: 22px; }
@@ -1437,7 +1441,7 @@ div:hover > .shot-ask, .shot-ask:focus { opacity: 1; }
 .setup { width: 100%; max-width: 980px; min-height: 600px; display: grid; grid-template-columns: 230px minmax(0, 1fr); background: var(--panel); border: 1px solid var(--border-2); box-shadow: var(--shadow); }
 .setup-side { display: flex; flex-direction: column; gap: 24px; padding: 24px 18px; border-inline-end: 1px solid var(--border); background: var(--sidebar); }
 .setup-steps { display: flex; flex-direction: column; gap: 2px; }
-.setup-steps button { display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: var(--r); color: var(--muted); font-size: 14px; text-align: left; }
+.setup-steps button { display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: var(--r); color: var(--muted); font-size: 14px; text-align: start; }
 .setup-steps button.on { color: var(--fg); background: var(--card-2); font-weight: 500; }
 .setup-steps button.done { color: var(--fg-2); }
 .setup-num { width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border-2); display: grid; place-items: center; flex-shrink: 0; }
@@ -1447,7 +1451,7 @@ div:hover > .shot-ask, .shot-ask:focus { opacity: 1; }
 .setup-main h2 { margin: 0 0 6px; font-size: 24px; letter-spacing: -0.03em; font-weight: 600; }
 .setup-main p { margin: 0; font-size: 14px; line-height: 1.55; }
 .setup-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 24px; }
-@media (max-width: 760px) { .setup { grid-template-columns: 1fr; } .setup-side { border-right: 0; border-bottom: 1px solid var(--border); } .setup-steps { flex-direction: row; overflow-x: auto; } .setup-main { padding: 22px 18px; } }
+@media (max-width: 760px) { .setup { grid-template-columns: 1fr; } .setup-side { border-inline-end: 0; border-bottom: 1px solid var(--border); } .setup-steps { flex-direction: row; overflow-x: auto; } .setup-main { padding: 22px 18px; } }
 
 /* ---------------- Macro: economic calendar ---------------- */
 .ec-page .r, .cot-page .r { text-align: right; justify-content: flex-end; }

@@ -322,9 +322,9 @@ export default function EconCalendar() {
         <Seg value={view} onChange={(v) => { setSetting('ecView', v); setAnchor(today); }} options={VIEWS} />
         {view === 'list' ? <Seg value={range} onChange={setRange} options={RANGES} /> : (
           <div className="row gap6">
-            <button className="icon-btn" onClick={() => step(-1)} title="Previous"><ChevronLeft size={17} /></button>
+            <button className="icon-btn" onClick={() => step(-1)} title="Previous"><ChevronLeft className="rtl-mirror" size={17} /></button>
             <span className="ec-range-label">{label}</span>
-            <button className="icon-btn" onClick={() => step(1)} title="Next"><ChevronRight size={17} /></button>
+            <button className="icon-btn" onClick={() => step(1)} title="Next"><ChevronRight className="rtl-mirror" size={17} /></button>
             <button className="btn sm" onClick={() => setAnchor(today)}>Today</button>
           </div>
         )}
