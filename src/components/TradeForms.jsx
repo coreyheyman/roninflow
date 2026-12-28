@@ -386,7 +386,7 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
               {(t.screenshots || []).map((shot, i) => { const src = shotSrc(shot); return (
                 <div key={i} style={{ position: 'relative' }}>
                   <button type="button" className="shot-open" title="Open (zoom with the wheel or a pinch)" onClick={() => setShotOpen(i)}><img src={src} alt="" style={{ width: '100%', display: 'block', borderRadius: 'var(--r)', border: '1px solid var(--border)' }} /></button>
-                  <button className="close-x" style={{ position: 'absolute', top: 6, right: 6 }} onClick={() => up({ screenshots: t.screenshots.filter((_, j) => j !== i) })}><X size={12} /></button>
+                  <button className="close-x" style={{ position: 'absolute', top: 6, insetInlineEnd: 6 }} onClick={() => up({ screenshots: t.screenshots.filter((_, j) => j !== i) })}><X size={12} /></button>
                   <button className="btn xs shot-ask" data-edit onClick={() => askAboutShot(src)} title="Ask coach about this chart"><MessageCircle size={12} /> Ask coach</button>
                   <ShotFacts t={t} shot={shot} />
                 </div>

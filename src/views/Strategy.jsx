@@ -110,7 +110,7 @@ export function StrategyWizard({ open, onClose, initial }) {
           </div>
         </aside>
         <main>
-          <div style={{ position: 'absolute', right: 18, top: 18, zIndex: 2 }}><CloseX onClick={onClose} /></div>
+          <div style={{ position: 'absolute', insetInlineEnd: 18, top: 18, zIndex: 2 }}><CloseX onClick={onClose} /></div>
           <div className="scroll">
             {step === 0 && (
               <>
@@ -167,7 +167,7 @@ export function StrategyWizard({ open, onClose, initial }) {
                   {s.media.map((m, i) => (
                     <div key={i} style={{ position: 'relative' }}>
                       <img src={m} alt="" style={{ width: '100%', aspectRatio: '16/10', objectFit: 'cover', borderRadius: 'var(--r)', border: '1px solid var(--border-2)', display: 'block' }} />
-                      <button className="close-x" style={{ position: 'absolute', top: 6, right: 6 }} onClick={() => set('media')(s.media.filter((_, j) => j !== i))}><X size={11} /></button>
+                      <button className="close-x" style={{ position: 'absolute', top: 6, insetInlineEnd: 6 }} onClick={() => set('media')(s.media.filter((_, j) => j !== i))}><X size={11} /></button>
                     </div>
                   ))}
                   <label className="btn" style={{ aspectRatio: '16/10', height: 'auto', flexDirection: 'column', borderStyle: 'dashed', cursor: 'pointer' }}>
@@ -189,9 +189,9 @@ export function StrategyWizard({ open, onClose, initial }) {
             )}
           </div>
           <div className="row between" style={{ padding: '18px 32px', borderTop: '1px solid var(--border)' }}>
-            <button className="btn" onClick={() => (step ? setStep(step - 1) : onClose())}><ChevronLeft size={15} /> Go back</button>
+            <button className="btn" onClick={() => (step ? setStep(step - 1) : onClose())}><ChevronLeft className="rtl-mirror" size={15} /> Go back</button>
             {step < 2 ? (
-              <button className="btn" style={{ background: canNext ? 'var(--white-btn-bg)' : 'var(--card-3)', color: canNext ? 'var(--white-btn-fg)' : 'var(--muted)', minWidth: 130 }} disabled={!canNext} onClick={() => setStep(step + 1)}>Continue <ChevronRight size={15} /></button>
+              <button className="btn" style={{ background: canNext ? 'var(--white-btn-bg)' : 'var(--card-3)', color: canNext ? 'var(--white-btn-fg)' : 'var(--muted)', minWidth: 130 }} disabled={!canNext} onClick={() => setStep(step + 1)}>Continue <ChevronRight className="rtl-mirror" size={15} /></button>
             ) : (
               <button className="btn primary" style={{ minWidth: 150 }} onClick={finish}><Check size={15} /> {initial ? 'Save strategy' : 'Create strategy'}</button>
             )}
@@ -413,7 +413,7 @@ function Strategies({ lookback, setLookback }) {
         <GroupStatsModal
           title={sel.s.name} badge={sel.s.category} trades={sel.trades} notes={ruleNotes(sel.s)}
           sub={`${caption} · ${sel.trades.length} trade${sel.trades.length === 1 ? '' : 's'}`}
-          action={<button className="btn" onClick={() => { setStatsOf(null); navigate(`strategy/${sel.s.id}`); }}>Open strategy page <ArrowRight size={14} /></button>}
+          action={<button className="btn" onClick={() => { setStatsOf(null); navigate(`strategy/${sel.s.id}`); }}>Open strategy page <ArrowRight className="rtl-mirror" size={14} /></button>}
           onClose={() => setStatsOf(null)}
         />
       )}
@@ -496,7 +496,7 @@ function StrategyDetail({ id }) {
   return (
     <div className="page">
       <div className="row gap12" style={{ marginBottom: 18 }}>
-        <button className="btn sm" onClick={() => navigate('strategy')}><ArrowLeft size={15} /> Strategies</button>
+        <button className="btn sm" onClick={() => navigate('strategy')}><ArrowLeft className="rtl-mirror" size={15} /> Strategies</button>
         <div className="grow" />
         <button className="btn sm" onClick={() => setEdit(true)}><Pencil size={14} /> Edit</button>
         <button className="btn sm danger" onClick={() => setDel(true)}><Trash size={14} /> Delete</button>
