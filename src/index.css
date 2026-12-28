@@ -483,6 +483,7 @@ a.accent:hover { color: var(--primary-2); }
 .progress-bar > i { display: block; height: 100%; border-radius: var(--r); }
 
 /* ---------------- charts ---------------- */
+[dir="rtl"] :is(.ronin-body, .m-chart, .cot-chart, .cchart-box) { direction: ltr; }
 .chart-tip { position: absolute; pointer-events: none; background: var(--card-3); border: 1px solid var(--border-2); padding: 8px 10px; font-size: 12px; white-space: nowrap; z-index: 5; box-shadow: var(--shadow); transform: translate(-50%, calc(-100% - 12px)); }
 .chart-tip.placed { transform: none; }
 .axis text { fill: var(--muted); font-size: 10.5px; font-family: inherit; }

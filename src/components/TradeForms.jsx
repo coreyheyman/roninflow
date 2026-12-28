@@ -107,7 +107,7 @@ export function TradeFormModal({ open, onClose, trade }) {
           </div>
           <div className="field">
             <label className="label">Symbol</label>
-            <input className="input" list="symbols" value={f.symbol} onChange={set('symbol')} />
+            <input className="input" dir="ltr" list="symbols" value={f.symbol} onChange={set('symbol')} />
             <datalist id="symbols">{SYMBOLS.map((s) => <option key={s} value={s} />)}</datalist>
           </div>
           <div className="field">
@@ -116,33 +116,33 @@ export function TradeFormModal({ open, onClose, trade }) {
           </div>
           <div className="field">
             <label className="label">Quantity</label>
-            <input className="input" type="number" min="1" value={f.qty} onChange={set('qty')} />
+            <input className="input" dir="ltr" type="number" min="1" value={f.qty} onChange={set('qty')} />
           </div>
           <div className="field">
             <label className="label">Entry date & time</label>
             <div className="row gap8">
-              <input className="input" type="date" value={f.date} onChange={(e) => setF((x) => ({ ...x, date: e.target.value, exitDate: x.exitDate === x.date ? e.target.value : x.exitDate }))} />
-              <input className="input" type="time" step="1" value={f.entryTime} onChange={set('entryTime')} />
+              <input className="input" dir="ltr" type="date" value={f.date} onChange={(e) => setF((x) => ({ ...x, date: e.target.value, exitDate: x.exitDate === x.date ? e.target.value : x.exitDate }))} />
+              <input className="input" dir="ltr" type="time" step="1" value={f.entryTime} onChange={set('entryTime')} />
             </div>
           </div>
           <div className="field">
             <label className="label">Exit date & time</label>
             <div className="row gap8">
-              <input className="input" type="date" value={f.exitDate} onChange={set('exitDate')} />
-              <input className="input" type="time" step="1" value={f.exitTime} onChange={set('exitTime')} />
+              <input className="input" dir="ltr" type="date" value={f.exitDate} onChange={set('exitDate')} />
+              <input className="input" dir="ltr" type="time" step="1" value={f.exitTime} onChange={set('exitTime')} />
             </div>
           </div>
           <div className="field">
             <label className="label">Entry price</label>
-            <input className="input" type="number" step="0.01" value={f.entryPrice} onChange={set('entryPrice')} placeholder="e.g. 6905.25" />
+            <input className="input" dir="ltr" type="number" step="0.01" value={f.entryPrice} onChange={set('entryPrice')} placeholder="e.g. 6905.25" />
           </div>
           <div className="field">
             <label className="label">Exit price</label>
-            <input className="input" type="number" step="0.01" value={f.exitPrice} onChange={set('exitPrice')} placeholder="e.g. 6911.50" />
+            <input className="input" dir="ltr" type="number" step="0.01" value={f.exitPrice} onChange={set('exitPrice')} placeholder="e.g. 6911.50" />
           </div>
           <div className="field">
             <label className="label">Fees & commissions</label>
-            <input className="input" type="number" step="0.01" value={f.fees} onChange={set('fees')} />
+            <input className="input" dir="ltr" type="number" step="0.01" value={f.fees} onChange={set('fees')} />
           </div>
           <div className="field">
             <label className="label row between">
@@ -152,7 +152,7 @@ export function TradeFormModal({ open, onClose, trade }) {
               </span>
             </label>
             {f.manualPnl ? (
-              <input className="input" type="number" step="0.01" value={f.pnl} onChange={set('pnl')} />
+              <input className="input" dir="ltr" type="number" step="0.01" value={f.pnl} onChange={set('pnl')} />
             ) : (
               <div className="input row" style={{ background: 'var(--card-2)' }}>
                 {auto === null ? <span className="muted2">Calculated from prices</span> : <Money v={auto} colored />}
@@ -291,7 +291,7 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
         <div key={`h-${t.id}`} className={`modal-head trade-slide ${slide}`} style={{ borderBottom: '1px solid var(--border)', paddingBottom: 18 }} {...(embed ? { 'data-drag': true } : {})}>
           <div>
             <div className="row gap12">
-              <span className="modal-title">{t.symbol}</span>
+              <span className="modal-title" dir="ltr">{t.symbol}</span>
               <span className={`dir ${t.direction}`}>{t.direction}</span>
               {!t.reviewed && <span className="badge neutral">Inbox</span>}
             </div>
@@ -307,7 +307,7 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
         <div key={`b-${t.id}`} style={{ overflow: 'auto', flex: 1, padding: '20px 24px' }} className={`col gap24 drawer-scroll trade-slide ${slide}`}>
           {wide && t.entry && t.exit && t.symbol && createPortal(
             <div className="ec-float" onMouseDown={(e) => e.stopPropagation()}>
-              <ExecChart key={t.id} focus={t} big title={<>{t.symbol} <span className={`dir ${t.direction}`} style={{ marginLeft: 6 }}>{t.direction}</span> <span className="muted" style={{ fontWeight: 400, fontSize: 13, marginLeft: 6 }}>{fmtDate(String(t.entry).slice(0, 10))} · {fmtTime12(t.entry)} → {fmtTime12(t.exit)}</span></>} />
+              <ExecChart key={t.id} focus={t} big title={<><bdi dir="ltr">{t.symbol}</bdi> <span className={`dir ${t.direction}`} style={{ marginInlineStart: 6 }}>{t.direction}</span> <span className="muted" style={{ fontWeight: 400, fontSize: 13, marginLeft: 6 }}>{fmtDate(String(t.entry).slice(0, 10))} · {fmtTime12(t.entry)} → {fmtTime12(t.exit)}</span></>} />
             </div>,
             document.body,
           )}
@@ -316,8 +316,8 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
             <div style={{ fontSize: 34, fontWeight: 500, letterSpacing: '-0.03em' }}><Money v={t.pnl} colored /></div>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8 }}>
-            <Stat k={t.fills?.length > 1 ? 'Avg entry' : 'Entry price'} v={fmtPx(t.entryPrice)} />
-            <Stat k={t.fills?.length > 1 ? 'Avg exit' : 'Exit price'} v={fmtPx(t.exitPrice)} />
+            <Stat k={t.fills?.length > 1 ? 'Avg entry' : 'Entry price'} v={<bdi dir="ltr">{fmtPx(t.entryPrice)}</bdi>} />
+            <Stat k={t.fills?.length > 1 ? 'Avg exit' : 'Exit price'} v={<bdi dir="ltr">{fmtPx(t.exitPrice)}</bdi>} />
             <Stat k="Quantity" v={t.fills?.length > 1 ? `${t.qty} (${t.fills.length} fills)` : t.qty} />
             <Stat k="Entered" v={t.entry ? <span title={fmtDateTime(t.entry)}>{fmtDate(t.entry)}<br /><span className="muted" style={{ fontSize: 12.5 }}>{fmtTime12(t.entry)}</span></span> : <span className="muted2">—</span>} />
             <Stat k="Exited" v={t.exit ? <span title={fmtDateTime(t.exit)}>{fmtDate(t.exit)}<br /><span className="muted" style={{ fontSize: 12.5 }}>{fmtTime12(t.exit)}</span></span> : <span className="muted2">Open</span>} />
@@ -339,7 +339,7 @@ export function TradeDrawer({ trade, onClose, siblings = null, onNavigate, embed
                 {t.fills.map((f) => (
                   <div key={f.atasId} className="fills-row">
                     <span>{fmtTime12(f.entry)}</span><span>{fmtTime12(f.exit)}</span><span>{f.qty}</span>
-                    <span>{f.entryPrice}</span><span>{f.exitPrice}</span><span><Money v={f.pnl} colored /></span>
+                    <span dir="ltr">{f.entryPrice}</span><span dir="ltr">{f.exitPrice}</span><span><Money v={f.pnl} colored /></span>
                   </div>
                 ))}
               </div>

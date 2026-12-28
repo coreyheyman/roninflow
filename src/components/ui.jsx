@@ -10,18 +10,18 @@ import { fmtMoney, fmtDate, datePresets, MONTHS_LONG, keyOf, pad } from '../lib/
 export function Money({ v, prefix = '$', sign = false, colored = false, className = '', dp = 2 }) {
   const { state } = useStore();
   const cls = `${colored ? (v > 0 ? 'pos' : v < 0 ? 'neg' : '') : ''} ${state.settings.privacy ? 'hidden-val' : ''} ${className}`;
-  return <span className={cls}>{fmtMoney(v, { prefix, sign, dp })}</span>;
+  return <span dir="ltr" className={cls}>{fmtMoney(v, { prefix, sign, dp })}</span>;
 }
 export function Private({ children, className = '' }) {
   const { state } = useStore();
-  return <span className={`${state.settings.privacy ? 'hidden-val' : ''} ${className}`}>{children}</span>;
+  return <span dir="ltr" className={`${state.settings.privacy ? 'hidden-val' : ''} ${className}`}>{children}</span>;
 }
 
 export function TrendBadge({ value, label, soft = false, suffix = '%' }) {
   const up = value >= 0;
   const Icon = up ? TrendingUp : TrendingDown;
   return (
-    <span className={`badge ${up ? 'pos' : 'neg'}${soft ? '-soft' : ''}`}>
+    <span dir="ltr" className={`badge ${up ? 'pos' : 'neg'}${soft ? '-soft' : ''}`}>
       <Icon size={13} strokeWidth={2.2} />
       {label ?? `${up ? '+' : ''}${Math.abs(value) >= 1000 ? value.toFixed(1) : value.toFixed(1)}${suffix}`}
     </span>
