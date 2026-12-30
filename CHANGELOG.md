@@ -2,6 +2,15 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## 2.6.1
+
+- **RoninFlowX accounts:** copies of the same account that RoninFlowX's built-in journal makes are now merged into one, with their trades and notes kept.
+- **Faster RoninFlowX sync:** the built-in journal and the standalone one now sync every 5 seconds instead of 15.
+- **Any platform:** text that assumed ATAS now says "your platform" (live balance, import hints, the window's stay-on-top button), and RoninFlowX is listed first among import sources and in bug reports.
+- **Live sync and gap filling:** improvements to completing missing openings and pairing fills.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall.
+
 ## 2.6.0
 
 **Statistics**
