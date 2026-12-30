@@ -107,7 +107,7 @@ export default function ViewerLayout({ route, children }) {
 }
 
 const ABOUT = [
-  { icon: FileText, t: 'Trades in automatically', d: 'Imports from ATAS, NinjaTrader, Tradovate, TopstepX, MetaTrader, Interactive Brokers, crypto exchanges and more.' },
+  { icon: FileText, t: 'Trades in automatically', d: 'Imports from RoninFlowX, NinjaTrader, ATAS, Tradovate, TopstepX, MetaTrader, Interactive Brokers, crypto exchanges and more.' },
   { icon: ClipboardCheck, t: 'Journal and review', d: 'A daily diary, trade notes and screenshots, and weekly, monthly and quarterly reviews.' },
   { icon: ShieldCheck, t: 'Risk rules that adapt', d: 'Risk tiers that follow your drawdown, prop-firm account limits and days to ruin.' },
   { icon: Lock, t: 'Your data stays yours', d: 'Runs on your own computer, home server or NAS. No account, no subscription.' },

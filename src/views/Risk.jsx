@@ -72,7 +72,7 @@ export default function Risk() {
     const next = risk.level < risk.normal ? risk.tiers[risk.level + 1] : null;
     const extra = {
       window: `last ${days} days (${from} → today)`,
-      account: acct ? { name: acct.name || acct.id, status: acct.status, phase: acct.phase, startingBalance: acct.initial, balance: live ?? risk.balance, liveBalanceFromATAS: live != null, profitTarget: acct.profitTarget || null, firmDailyLossLimit: acct.dailyLossLimit || null } : { name: 'All accounts combined (drawdown is approximate)' },
+      account: acct ? { name: acct.name || acct.id, status: acct.status, phase: acct.phase, startingBalance: acct.initial, balance: live ?? risk.balance, liveBalanceFromPlatform: live != null, profitTarget: acct.profitTarget || null, firmDailyLossLimit: acct.dailyLossLimit || null } : { name: 'All accounts combined (drawdown is approximate)' },
       netSinceStart: Math.round(current * 100) / 100,
       balanceAdjustment: gap ? Math.round(gap * 100) / 100 : undefined,
       drawdownMode: risk.ddMode === 'start' ? 'from starting balance' : 'from high watermark',

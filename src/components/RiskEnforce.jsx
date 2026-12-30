@@ -1,10 +1,12 @@
-// Settings → Risk enforcement: per-account rules the ATAS add-on (Journal Sync) applies — the risk tier's daily loss
+// Settings → Risk enforcement: per-account rules the platform's Journal Sync applies — the risk tier's daily loss
 // limit, a trailing drawdown on realised P&L, trading windows, trade counts and position size — plus what the add-on
 // reports back live.
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, Trash, TriangleExclamationPoint as TriangleAlert, Check, ShieldCheck, Copy, LockOpen } from 'lucide-react';
 import { useStore } from '../store/store';
 import { Switch, useToast } from './ui';
+import { usePlatform } from './AtasSync';
+import { enforcersFor } from '../lib/platformWords';
 import { enforceOf, rulesFor, tierOf, DEFAULT_ENFORCE } from '../lib/riskEnforce';
 import { fmtMoney } from '../lib/stats';
 
@@ -29,6 +31,7 @@ function Num({ value, onChange, placeholder, prefix, step = 1, min = 0, width = 
 }
 
 export default function RiskEnforce({ initialAccount = '' }) {
+  const mine = usePlatform();
   const { state, setSetting } = useStore();
   const toast = useToast();
   const accounts = useMemo(() => state.accounts.filter((a) => a.id === initialAccount || a.status !== 'Breached' || state.settings.riskEnforce?.[a.id]?.on), [state.accounts, state.settings.riskEnforce, initialAccount]);
@@ -50,8 +53,11 @@ export default function RiskEnforce({ initialAccount = '' }) {
   const tierDll = Number(r?.tier.dailyLL) || 0;
   const st = live?.status;
   const fresh = st && Date.now() - st.receivedAt < 20e3;
-  const plats = (st?.platforms?.length ? st.platforms : [st?.platform || 'ATAS']).join(' and ');
-  const plat = st?.platform || 'ATAS';
+  const names = enforcersFor(st, mine, !!fresh); // empty: this trader's platform can't enforce rules
+  const plats = names.join(' and ') || mine.name;
+  const plat = names[0] || mine.name;
+  const atas = names.includes('ATAS');
+  const rfx = names.includes('RoninFlowX');
   const acc = st?.accounts?.find((a) => a.account === id);
   const inRules = live?.rules?.accounts?.find((a) => a.account === id);
   const windows = cfg.windows || [];
@@ -66,14 +72,15 @@ export default function RiskEnforce({ initialAccount = '' }) {
   return (
     <div className="col gap16 re">
       <div className="muted" style={{ fontSize: 13 }}>
-        RoninFlow can hold ATAS and RoninFlowX to your risk plan: Journal Sync sets each account’s own risk settings (ATAS Risk Management, RoninFlowX’s risk rules) to its current tier, and blocks new orders (closing a position still works) when a rule below is broken — and, if you choose, flattens the account when its daily loss limit or profit target is hit — on every connected account, copy-trade followers included, whether or not a chart has it selected.
+        RoninFlow can hold {plats} to your risk plan: Journal Sync sets each account’s own risk limits there to its current tier, and blocks new orders (closing a position still works) when a rule below is broken — and, if you choose, flattens the account when its daily loss limit or profit target is hit — on every connected account, copy-trade followers included, whether or not a chart has it selected.
       </div>
 
       <div className={`re-addon ${fresh && st.enforcing ? 'ok' : 'warn'}`}>
         {fresh && st.enforcing ? <ShieldCheck size={15} /> : <TriangleAlert size={15} />}
         <div>
-          {!st && <>Journal Sync hasn’t reported yet. Update the add-on (Start menu → RoninFlow → Install platform add-ons → ATAS), then in ATAS open Journal Sync’s settings and switch on <b>Enforce RoninFlow risk rules</b>.</>}
-          {st && !fresh && <>Journal Sync last reported {ago(st.receivedAt)} — is {plat} open{plat === 'ATAS' ? ' with a chart that has Journal Sync on it' : ''}?</>}
+          {!names.length && <>{mine.known ? `${mine.name}’s add-on can’t` : 'Your platform’s add-on may not'} block orders yet. These rules are enforced in RoninFlowX and ATAS. You can still set them here.</>}
+          {!st && names.length > 0 && <>Journal Sync hasn’t reported yet. {atas ? 'Update the add-on (Start menu → RoninFlow → Install platform add-ons → ATAS), then in ATAS open Journal Sync’s settings and switch on ' : 'Open RoninFlowX, then under Indicators → RoninFlow Suite → Journal Sync · risk switch on '}<b>Enforce RoninFlow risk rules</b>.</>}
+          {st && !fresh && names.length > 0 && <>Journal Sync last reported {ago(st.receivedAt)} — is {plat} open{plat === 'ATAS' ? ' with a chart that has Journal Sync on it' : ''}?</>}
           {fresh && !st.enforcing && <>Journal Sync is connected ({plat}, version {st.version}), but <b>Enforce RoninFlow risk rules</b> is off in its settings{plat === 'RoninFlowX' ? ' (Indicators → RoninFlow Suite → Journal Sync · risk)' : ' in ATAS'}.</>}
           {fresh && st.enforcing && <>Enforcing in {plats} (Journal Sync {st.version}){st.guard ? '' : ' — '}{!st.guard && <span className="neg">couldn’t hook into {plat}’s order check: {st.guardError || 'unknown reason'} — rules are enforced by closing positions instead</span>}{st.rms === false && <span className="neg"> · couldn’t reach {plat}’s risk settings: {st.rmsError || 'unknown reason'}</span>}</>}
         </div>
@@ -158,13 +165,13 @@ export default function RiskEnforce({ initialAccount = '' }) {
           </div>
 
           <label className="label">Contracts per position</label>
-          <div><Num value={cfg.maxContracts} onChange={(v) => set({ maxContracts: v })} placeholder="No limit" width={110} /><div className="re-help">Anything above this is closed straight away (ATAS can’t refuse an order for its size, only for adding to a position).</div></div>
+          <div><Num value={cfg.maxContracts} onChange={(v) => set({ maxContracts: v })} placeholder="No limit" width={110} /><div className="re-help">{rfx ? 'In RoninFlowX, anything above this is closed straight away on simulated accounts. On broker accounts it isn’t closed for you: reduce the position yourself.' : 'Anything above this is closed straight away.'}{atas && ' ATAS can’t refuse an order for its size, only for adding to a position.'}</div></div>
 
-          <label className="label">ATAS Risk Management</label>
+          {names.length > 0 && <><label className="label">{plats} risk limits</label>
           <div>
-            <label className="row gap8" style={{ fontSize: 13 }}><input type="checkbox" className="cbx" checked={cfg.setAtas !== false} onChange={(e) => set({ setAtas: e.target.checked })} /> Keep this account’s {initialAccount ? 'RoninFlowX and ATAS' : 'ATAS'} Risk Management in step</label>
-            <div className="re-help">{initialAccount && 'RoninFlowX can tighten native limits. Stricter native limits stay in effect. '}Sets ATAS’s own loss limit to the daily loss limit (lowered as the trailing drawdown tightens), and its max trades and losses-in-a-row to the limits above. Its profit target, reset time and response mode stay as you set them in ATAS.</div>
-          </div>
+            <label className="row gap8" style={{ fontSize: 13 }}><input type="checkbox" className="cbx" checked={cfg.setAtas !== false} onChange={(e) => set({ setAtas: e.target.checked })} /> Keep this account’s own limits in {plats} in step</label>
+            <div className="re-help">Sets the daily loss limit (lowered as the trailing drawdown tightens), max trades and losses in a row to the limits above.{rfx && ' In RoninFlowX this only ever tightens them: a stricter limit you set there stays.'}{atas && ' The profit target, reset time and response mode stay as you set them in ATAS.'}</div>
+          </div></>}
         </div>
       </div>
 
@@ -189,7 +196,7 @@ export default function RiskEnforce({ initialAccount = '' }) {
                 : <div className="row gap6 pos" style={{ fontSize: 13 }}><Check size={14} /> Trading allowed{inRules?.windowed && inRules.windowChangeMin != null ? ` — window closes in ${inRules.windowChangeMin} min` : ''}</div>}
               {acc.native && (
                 <div className="muted" style={{ fontSize: 12.5 }}>
-                  {plat === 'RoninFlowX' ? 'RoninFlowX risk rules' : 'ATAS Risk Management'}: {acc.native.ok ? `loss limit ${money0(acc.native.lossLimit)}${acc.native.maxTrades ? ` · max ${acc.native.maxTrades} trades` : ''}${acc.native.maxConsec ? ` · ${acc.native.maxConsec} losses in a row` : ''}${acc.native.state ? ` · ${acc.native.state}` : ''}` : <span className="neg">{acc.native.error}</span>}
+                  {plat}’s own limits: {acc.native.ok && acc.native.lossLimit == null ? 'at least as strict as these rules' : acc.native.updated ? 'being tightened to match these rules' : acc.native.ok ? `loss limit ${money0(acc.native.lossLimit)}${acc.native.maxTrades ? ` · max ${acc.native.maxTrades} trades` : ''}${acc.native.maxConsec ? ` · ${acc.native.maxConsec} losses in a row` : ''}${acc.native.state ? ` · ${acc.native.state}` : ''}` : <span className="neg">{acc.native.error}</span>}
                   {acc.native.responseMode && acc.native.responseMode !== 'ReduceOnly' && <span className="neg"> · its response mode is “{acc.native.responseMode}”, so ATAS’s own limits only warn (RoninFlow’s block still applies) — set it to Reduce only in ATAS’s Risk Management window</span>}
                 </div>
               )}
@@ -273,7 +280,7 @@ function EmergencyUnblock({ live, reload }) {
 
       {open && (
         <div className="col gap12" style={{ marginTop: 4 }}>
-          <div className="ec-warn"><TriangleAlert size={14} /> This lifts today’s block straight away, including one set by a rule (daily loss limit, trailing drawdown, profit target, trade count…) or from the RoninFlow Suite indicator. It’s logged, and ATAS’s own Risk Management limits aren’t touched.</div>
+          <div className="ec-warn"><TriangleAlert size={14} /> This lifts today’s block straight away, including one set by a rule (daily loss limit, trailing drawdown, profit target, trade count…) or from the RoninFlow Suite indicator. It’s logged, and your platform’s own risk limits aren’t touched.</div>
 
           <div className="row gap8 wrap" style={{ alignItems: 'center' }}>
             <span className="label" style={{ margin: 0 }}>Account</span>

@@ -14,11 +14,11 @@ async function headerStrip(file) {
   return c.toDataURL('image/jpeg', 0.92);
 }
 
-const SYSTEM = `You read trading chart screenshots. The image is the top strip of a chart window (ATAS or similar).
+const SYSTEM = `You read trading chart screenshots. The image is the top strip of a trading platform's chart window.
 Reply with ONLY a JSON object: {"symbol": "<the instrument/contract exactly as printed, e.g. MNQZ6, ESZ6, MGC, NQ>", "timeframe": "<the chart's ACTIVE timeframe, or empty>"}.
 Prefer the contract code (like MNQZ6) over a descriptive title. If you can't read an instrument, use "".
 For the timeframe: use only the one written next to the instrument name or in the chart title (e.g. "MNQZ6, M1" or "MNQZ6 - 1 min"). Toolbars often show a row of timeframe buttons (M1 M5 M15 H1 …) — do NOT pick one of those unless it is clearly highlighted as selected. If you are not sure, return "".`;
-const SYMBOL_ONLY = `You read trading chart screenshots. The image is the top strip of a chart window (ATAS or similar).
+const SYMBOL_ONLY = `You read trading chart screenshots. The image is the top strip of a trading platform's chart window.
 Reply with ONLY a JSON object: {"symbol": "<the instrument/contract exactly as printed, e.g. MNQZ6, ESZ6, MGC, NQ>"}. Prefer the contract code (like MNQZ6). If you can't read one, use "".`;
 
 /** Caption timeframe setting: 'auto' (read from the chart), '' (instrument only) or a fixed label like "M1". */

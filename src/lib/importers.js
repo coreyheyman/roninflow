@@ -67,7 +67,7 @@ const norm = (h) => String(h ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 export const MODES = {
   fills: {
-    label: 'Executions / fills (ATAS Executions tab)',
+    label: 'Executions / fills',
     fields: [
       { id: 'account', label: 'Account', names: ['account', 'accountname', 'portfolio', 'счет', 'konto'] },
       { id: 'instrument', label: 'Instrument', req: true, names: ['instrument', 'symbol', 'security', 'contract', 'ticker', 'инструмент'] },
@@ -81,7 +81,7 @@ export const MODES = {
     ],
   },
   trades: {
-    label: 'Closed trades (ATAS Journal, Tradovate, other)',
+    label: 'Closed trades',
     fields: [
       { id: 'account', label: 'Account', names: ['account', 'accountname', 'portfolio'] },
       { id: 'instrument', label: 'Instrument', req: true, names: ['instrument', 'symbol', 'security', 'contract', 'ticker', 'contractname'] },

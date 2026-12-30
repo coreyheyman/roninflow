@@ -4,7 +4,7 @@ import { useStore, navigate } from '../store/store';
 import { Seg, Popover, Modal, ModalHead, Money, Private, TrendBadge, Confirm, useToast, CloseX, Switch, DateRange } from '../components/ui';
 import { PnlChart } from '../components/Charts';
 import ImportModal from '../components/ImportModal';
-import { useAtasSync } from '../components/AtasSync';
+import { useAtasSync, usePlatform } from '../components/AtasSync';
 import { summarize, equityCurve, fmtDate, fmtShortDate, fmtMoney, fmtCompact, groupByDay, fmtTime12, todayKey, inRange, money0, uid, wallClock } from '../lib/stats';
 import { accountCost, accountBought, portfolioStats, FEE_KINDS, feeLog, costsIn } from '../lib/accountStats';
 import { accountBalanceInfo } from '../lib/balance';
@@ -92,9 +92,10 @@ function CostModal({ account, onClose }) {
 }
 
 function AccountForm({ open, onClose, account }) {
+  const mine = usePlatform();
   const { addAccount, updateAccount, state, setSetting } = useStore();
   const toast = useToast();
-  const init = () => ({ cost: '', fees: '', purchasedAt: account?.createdAt || todayKey(), ...(account || { name: '', phase: 'Challenge', market: 'Futures', plan: 'Classic', status: 'Active', initial: 50000, profitTarget: 3000, maxDrawdown: 2000, dailyLossLimit: 1000, broker: 'ATAS', autoSync: true }) });
+  const init = () => ({ cost: '', fees: '', purchasedAt: account?.createdAt || todayKey(), ...(account || { name: '', phase: 'Challenge', market: 'Futures', plan: 'Classic', status: 'Active', initial: 50000, profitTarget: 3000, maxDrawdown: 2000, dailyLossLimit: 1000, broker: '', autoSync: true }) });
   const [f, setF] = useState(init);
   // risk rules: 'default', 'profile:<id>' or 'own' (keep the account's own rules). A new account gets the profile
   // made for its max drawdown, until you pick something yourself.
@@ -152,13 +153,13 @@ function AccountForm({ open, onClose, account }) {
           </select>
           <span className="muted" style={{ fontSize: 12, marginTop: 4 }}>{profiles.length ? (riskSel == null && matches[0] ? `Picked “${matches[0].name}” for a ${money0(f.maxDrawdown)} max drawdown.` : 'Save profiles in Risk Management → Risk rules.') : 'Save risk profiles in Risk Management → Risk rules to pick one here.'}</span>
         </div>
-        <div className="field full"><label className="label">Broker / platform</label><input className="input" value={f.broker} onChange={set('broker')} /></div>
+        <div className="field full"><label className="label">Broker / platform</label><input className="input" value={f.broker} placeholder={mine.known ? mine.name : ''} onChange={set('broker')} /></div>
         <div className="field full form-sep">Cost <span className="muted">— used for return on investment with your payouts</span></div>
         <CostFields f={f} setF={setF} />
       </div>
       <div className="modal-foot">
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn white" disabled={!f.name.trim() || dupe} onClick={() => { const g = { ...cleanCost(f), firm: firmSel || undefined }; const id = account ? account.id : f.name.trim(); if (account) updateAccount(account.id, { ...g, name: f.name.trim() }); else addAccount({ ...g, name: f.name.trim(), id }); saveRisk(id); toast(account ? 'Account updated' : 'Account added'); onClose(); }}>{account ? 'Save' : 'Add account'}</button>
+        <button className="btn white" disabled={!f.name.trim() || dupe} onClick={() => { const g = { ...cleanCost(f), broker: f.broker || (!account && mine.known ? mine.name : ''), firm: firmSel || undefined }; const id = account ? account.id : f.name.trim(); if (account) updateAccount(account.id, { ...g, name: f.name.trim() }); else addAccount({ ...g, name: f.name.trim(), id }); saveRisk(id); toast(account ? 'Account updated' : 'Account added'); onClose(); }}>{account ? 'Save' : 'Add account'}</button>
       </div>
     </Modal>
   );
@@ -253,7 +254,7 @@ function AccountCard({ a, onOpen, onEdit, onDelete }) {
         <span className="muted" style={{ fontSize: 12.5 }}>Initial: {fmtCompact(a.initial)}{accountCost(a) > 0 && <> · Cost {fmtMoney(accountCost(a), { dp: 0 })}</>}</span>
         <TrendBadge value={(net / a.initial) * 100} />
         <div className="grow" />
-        <button className="row gap6 muted" style={{ fontSize: 11.5 }} title={a.syncDisabled ? 'ATAS sync is off for this account — click to turn on' : 'ATAS sync is on — click to turn off'} onClick={(e) => { e.stopPropagation(); updateAccount(a.id, { syncDisabled: !a.syncDisabled }); }}>
+        <button className="row gap6 muted" style={{ fontSize: 11.5 }} title={a.syncDisabled ? 'Auto sync is off for this account — click to turn on' : 'Auto sync is on — click to turn off'} onClick={(e) => { e.stopPropagation(); updateAccount(a.id, { syncDisabled: !a.syncDisabled }); }}>
           <RefreshCw size={12} style={{ color: a.syncDisabled ? undefined : 'var(--primary)' }} /> {a.syncDisabled ? 'Sync off' : 'Auto sync'}
         </button>
       </div>
@@ -415,6 +416,7 @@ export default function Accounts() {
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const sync = useAtasSync();
+  const mine = usePlatform();
   const [editing, setEditing] = useState(null);
   const [openId, setOpenId] = useState(null);
   const [del, setDel] = useState(null);
@@ -447,8 +449,8 @@ export default function Accounts() {
         <div className="grow" />
         <Seg value={view} onChange={setView} options={[{ value: 'grid', label: 'Grid', icon: LayoutGrid }, { value: 'list', label: 'List', icon: List }]} />
         <div className="sep-v" style={{ margin: '4px 6px' }} />
-        <button className="btn" onClick={sync.open}><RefreshCw size={15} /> Auto sync</button>
-        <button className="btn" data-edit onClick={() => setImporting(true)}><Upload size={15} /> Import from ATAS</button>
+        <button className="btn" onClick={() => (mine.isAtas ? sync.open() : navigate('connections'))}><RefreshCw size={15} /> Auto sync</button>
+        <button className="btn" data-edit onClick={() => setImporting(true)}><Upload size={15} /> Import trades</button>
         <button className="btn white" data-edit onClick={() => setAdding(true)}>Add account <Plus size={17} /></button>
       </div>
       {list.length === 0 && <div className="panel empty">No accounts match this filter.</div>}

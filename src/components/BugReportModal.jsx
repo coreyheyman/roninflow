@@ -8,7 +8,7 @@ import {
   formatDiagnosticsText,
 } from '../lib/bugReport';
 
-const PLATFORMS = ['ATAS', 'NinjaTrader', 'Quantower', 'MetaTrader', 'Sierra Chart', 'cTrader', 'Tradovate', 'CSV / Import'];
+const PLATFORMS = ['RoninFlowX', 'ATAS', 'NinjaTrader', 'Quantower', 'MetaTrader', 'Sierra Chart', 'cTrader', 'Tradovate', 'CSV / Import'];
 
 export default function BugReportModal({ open, onClose, sysInfo, storageMode, route, theme }) {
   const toast = useToast();

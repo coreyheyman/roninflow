@@ -2,7 +2,7 @@
 // how sure it can be, and one thing to do next whose result is measured afterwards. Everything is worked out
 // here from the journal. No AI provider sees it.
 import { symbolRoot } from './linkedTrades.js';
-import { isLoss } from './stats';
+import { isLoss } from './stats.js';
 
 const COPY_SECONDS = 5; // copies land on follower accounts within moments of each other
 const QUICK_SECONDS = 120;

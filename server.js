@@ -298,7 +298,7 @@ if (embedded) {
     if (process.send) {
       const sync = pairSync = standaloneSync(DATA_DIR, dataApi, status => process.send?.({type:'sync', status}));
       process.on('message', m => { if (m?.type==='pair') sync.configure(m); });
-      setInterval(sync.tick, 15000).unref();
+      setInterval(sync.tick, 5000).unref();
     }
   }).catch((e) => log('[native journal] ' + e.message));
 }
@@ -323,7 +323,7 @@ function bind(lan) {
 }
 bind(config.get().lan);
 // First start on a server (no password yet): print the one-time code needed to set it from another device.
-if (config.setupToken()) log(`[setup] First start — open RoninFlow in your browser and set a password. Setup code: ${config.setupToken()}`);
+if (config.setupToken() && !process.send) log(`[setup] First start — open RoninFlow in your browser and set a password. Setup code: ${config.setupToken()}`);
 
 process.on('uncaughtException', (e) => log('[uncaught]', e));
 process.on('unhandledRejection', (e) => log('[unhandled]', e));

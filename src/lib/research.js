@@ -1,6 +1,6 @@
 // Closed-trade results only. Never filter on whether a session made money.
 const round = n => Math.round(n * 100) / 100;
-import { isWin } from './stats';
+import { isWin } from './stats.js';
 export const sessionDate = day => new Date(day * 86400000).toISOString().slice(0,10);
 const first = s => s.spans[0];
 const end = s => s.spans.at(-1);

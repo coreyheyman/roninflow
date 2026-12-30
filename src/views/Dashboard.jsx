@@ -346,7 +346,7 @@ function WidgetView({ item, c }) {
               <div className="kpi-val"><Private>{fmtMoney(totalNet)}</Private></div>
               {gap
                 ? (
-                  <div className="kpi-sub kpi-split" title="Total P&L is your ATAS balance minus your starting balance. The adjustment is what the trades in the journal don't account for (missing fills, account fees…).">
+                  <div className="kpi-sub kpi-split" title="Total P&L is the balance your platform reports minus your starting balance. The adjustment is what the trades in the journal don't account for (missing fills, account fees…).">
                     <span><em>Trades</em> <Private>{fmtMoney(s.net)}</Private></span>
                     <span><em>Balance adj.</em> <Private>{fmtMoney(gap, { sign: true })}</Private></span>
                   </div>

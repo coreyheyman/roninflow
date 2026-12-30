@@ -8,6 +8,7 @@ import { useNetStatus } from './NetworkAccess';
 import { IS_DEMO, DOWNLOAD_URL } from '../lib/demoMode';
 import ShotSettings from './ShotSettings';
 import RiskEnforce from './RiskEnforce';
+import { usePlatform } from './AtasSync';
 
 const jsonOf = async (r) => ((r.headers.get('content-type') || '').includes('json') ? r.json() : null);
 const ZONES = (() => { try { return Intl.supportedValuesOf('timeZone'); } catch { return ['UTC', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Europe/London', 'Europe/Berlin', 'Asia/Tokyo']; } })();
@@ -176,10 +177,11 @@ function Security({ onNetwork }) {
   );
 }
 
-const PLATFORM_IDS = ['atas', 'ninjatrader', 'quantower', 'sierrachart', 'metatrader', 'ctrader'];
-const PLATFORM_NAMES = { atas: 'ATAS', ninjatrader: 'NinjaTrader', quantower: 'Quantower', sierrachart: 'Sierra Chart', metatrader: 'MetaTrader', ctrader: 'cTrader', other: 'Other tools (webhook)' };
+const PLATFORM_IDS = ['roninflowx', 'atas', 'ninjatrader', 'quantower', 'sierrachart', 'metatrader', 'ctrader'];
+const PLATFORM_NAMES = { roninflowx: 'RoninFlowX', atas: 'ATAS', ninjatrader: 'NinjaTrader', quantower: 'Quantower', sierrachart: 'Sierra Chart', metatrader: 'MetaTrader', ctrader: 'cTrader', other: 'Other tools (webhook)' };
 
 function Prices() {
+  const mine = usePlatform();
   const toast = useToast();
   const [cfg, setCfg] = useState(null);
   const [keys, setKeys] = useState({ databentoKey: '', polygonKey: '' });
@@ -207,7 +209,7 @@ function Prices() {
             <Switch on={!!cfg.addon} onChange={(v) => save({ addon: v })} />
           </div>
         </div>
-        <div className="muted" style={{ fontSize: 12.5 }}>Your own data feed, free and private. The NinjaTrader, Quantower, Sierra Chart, MetaTrader and cTrader add-ons load the 1-minute bars for each day you traded from the platform’s data connection and send them while the platform is open; the ATAS indicator sends the bars of the chart it’s on (keep it on a 1-minute chart). Update an older add-on to get this. Other tools can POST bars to <code>/api/candles/ingest</code> with your webhook token.{!cfg.addon && <> <b style={{ color: 'var(--fg)', fontWeight: 500 }}>Off:</b> charts don’t use bars from your platform, and the add-ons stop fetching them.</>}</div>
+        <div className="muted" style={{ fontSize: 12.5 }}>Your own data feed, free and private. {mine.isAtas ? 'The ATAS indicator sends the bars of the chart it’s on (keep it on a 1-minute chart).' : `${mine.Name} loads the 1-minute bars for each day you traded from its data connection and sends them while it’s open.`}{mine.id !== 'roninflowx' && ' Update an older add-on to get this.'} Other tools can POST bars to <code>/api/candles/ingest</code> with your webhook token.{!cfg.addon && <> <b style={{ color: 'var(--fg)', fontWeight: 500 }}>Off:</b> charts don’t use bars from your platform, and the add-ons stop fetching them.</>}</div>
         {cfg.addon && (
           <div className="row gap8" style={{ flexWrap: 'wrap', marginTop: 4 }}>
             <span style={{ fontSize: 12.5 }}>Use bars from</span>
@@ -226,7 +228,7 @@ function Prices() {
             <div className="col gap4" style={{ flex: "1 1 300px" }}>
               <span style={{ fontSize: 12.5 }}>Send ticks around my trades too</span>
               <span className="muted" style={{ fontSize: 12 }}>
-                In the background, the add-ons also send every trade (tick) from the hour before your first trade to the hour after your last, for the last {cfg.ticks?.days || 14} days — so replays of those days go tick by tick right away. A replay you’re watching always comes first. {cfg.ticks?.days > 100 ? 'RoninFlowX loads past days from Rithmic, newest first, while it is open and connected.' : 'Needs this release’s add-ons (ATAS: Journal Sync 1.5.1, on a chart of that market).'}
+                In the background, the add-ons also send every trade (tick) from the hour before your first trade to the hour after your last, for the last {cfg.ticks?.days || 14} days — so replays of those days go tick by tick right away. A replay you’re watching always comes first. {cfg.ticks?.days > 100 ? 'RoninFlowX loads past days from Rithmic, newest first, while it is open and connected.' : mine.isAtas ? 'Needs Journal Sync 1.5.1 or newer, on a chart of that market.' : mine.id === 'roninflowx' ? 'RoninFlowX needs to be open and connected.' : 'Needs this release’s add-on.'}
                 {cfg.ticks?.none > 0 && ` ${cfg.ticks.none} more ${cfg.ticks.none === 1 ? 'hour isn’t' : 'hours aren’t'} available from the data feed.`}
                 {cfg.ticks?.why && ` RoninFlowX says: ${cfg.ticks.why}.`}
               </span>

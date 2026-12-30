@@ -7,6 +7,7 @@ import { useStore } from '../store/store';
 import { TradeDrawer } from '../components/TradeForms';
 import { wallClock } from '../lib/stats';
 import { HOST, hostSend } from '../components/HostWindow';
+import { usePlatform } from '../components/AtasSync';
 
 const readQuery = () => Object.fromEntries(new URLSearchParams((window.location.hash.split('?')[1] || '')));
 const root = (s) => String(s || '').toUpperCase().replace(/@.*/, '').replace(/[FGHJKMNQUVXZ]\d{1,2}$/, '');
@@ -44,7 +45,7 @@ export function findTrade(trades, q) {
   const at = Date.parse(wallClock(new Date(q.t)) || '');
   const sym = root(q.sym);
   const near = trades
-    .filter((t) => (!q.acct || t.accountId === q.acct) && (!sym || root(t.symbol).endsWith(sym) || sym.endsWith(root(t.symbol))))
+    .filter((t) => (!q.acct || t.accountId === q.acct || t.accountId.startsWith(`${q.acct} (`)) && (!sym || root(t.symbol).endsWith(sym) || sym.endsWith(root(t.symbol))))
     .map((t) => ({ t, d: Math.abs(Date.parse(t.entry) - at) }))
     .filter((x) => x.d <= 3 * 60e3)
     .sort((a, b) => a.d - b.d);
@@ -62,6 +63,7 @@ export default function EmbedTrade() {
     document.addEventListener('visibilitychange', shown);
     return () => { window.removeEventListener('hashchange', on); document.removeEventListener('visibilitychange', shown); };
   }, []);
+  const mine = usePlatform();
   useEffect(() => { document.title = 'Trade review · RoninFlow'; }, []);
   const [, tick] = useState(0);
   useEffect(() => { const id = setInterval(() => tick((n) => n + 1), 2000); return () => clearInterval(id); }, []);
@@ -82,7 +84,7 @@ export default function EmbedTrade() {
       ) : (
         <>
           <b>This trade isn’t in your journal yet</b>
-          <p className="muted">Check that Journal Sync is on in ATAS and that this account syncs (Accounts → the account → Auto-sync). Trades still open are added when they close.</p>
+          <p className="muted">Check that Journal Sync is on in {mine.name} and that this account syncs (Accounts → the account → Auto-sync). Trades still open are added when they close.</p>
           <div className="row gap8"><button className="btn sm" onClick={() => setSince(Date.now())}>Look again</button><a className="btn sm" href="#/journal/inbox">Open the inbox</a></div>
         </>
       )}

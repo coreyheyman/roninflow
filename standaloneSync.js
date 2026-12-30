@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { foldCopies } from './src/lib/sameAccount.js';
+import { annotated } from './src/lib/connectSync.js';
 
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 const object = x => x && typeof x === 'object' && !Array.isArray(x);
@@ -77,7 +79,88 @@ function fields(base, left, right, report, key='', path=[]) {
   return [left,right,base];
 }
 
+// What belongs to one app only: its own broker feed and balances, its upgrade steps, and what you are looking at now.
+const OWN_SETTINGS=new Set(['sync','connect','migrations','account','dashRange']);
+const OWN_ACCOUNT=new Set(['autoSync','syncDisabled','rfxSyncedAt']);
+const OWN_TOP=new Set(['trades','diary','reviews','notebook','accounts','settings','notifications','version']);
+const PRIVATE=/^(requestsUsed|api_?key|token|secret|password)$/i;
+const BLOCKED=new Set(['__proto__','prototype','constructor']);
+const without=(o,skip)=>Object.fromEntries(Object.entries(o || {}).filter(([k])=>!skip.has(k)));
+
+/**
+ * One value both journals hold, merged against what they last agreed on, so a change or a removal on either side
+ * carries over. `lead` ('left' or 'right') wins where both changed the same thing, so the two always end up equal.
+ */
+function agree(base,l,r,lead) {
+  if (same(l,r)) return l;
+  if (base!==undefined) { if (same(l,base)) return r; if (same(r,base)) return l; }
+  if (l===undefined || r===undefined) return base===undefined ? (l===undefined ? r : l) : lead==='left' ? l : r;
+  if (object(l) && object(r)) {
+    const out={}, b=object(base) ? base : {};
+    for (const k of new Set([...Object.keys(l),...Object.keys(r)])) {
+      if (BLOCKED.has(k) || PRIVATE.test(k)) continue;
+      const v=agree(b[k],l[k],r[k],lead); if (v!==undefined) out[k]=v;
+    }
+    return out;
+  }
+  const rows=list=>Array.isArray(list) && list.every(x=>object(x) && x.id!=null) && new Map(list.map(x=>[String(x.id),x]));
+  const a=rows(l), b=rows(r), o=rows(base) || new Map();
+  if (!a || !b) return lead==='left' ? l : r;
+  return [...new Set([...a.keys(),...b.keys()])].map(id=>agree(o.get(id),a.get(id),b.get(id),lead)).filter(x=>x!==undefined);
+}
+/** Put a side's own keys and counters back into the agreed value. */
+function own(value,mine) {
+  if (!object(value) || !object(mine)) return value;
+  const out={...value};
+  for (const k of Object.keys(mine)) if (PRIVATE.test(k)) out[k]=mine[k]; else if (k in out) out[k]=own(out[k],mine[k]);
+  return out;
+}
+const bare=v=>Array.isArray(v) ? v.map(bare) : object(v) ? Object.fromEntries(Object.entries(v).filter(([k])=>!PRIVATE.test(k)).map(([k,x])=>[k,bare(x)])) : v;
+
+/** Settings, account limits and every list outside the trades: strategies, tags, templates, payouts, backtests, chats … */
+function shareRest(local,remote,left,right,prior) {
+  const known=prior.trades?.length || 0;
+  // A journal that was reset or reinstalled must not hand its defaults to the other one.
+  const reset=s=>known>=10 && s.trades.length<known/2;
+  const fresh=!prior.shared || reset(local) || reset(remote), old=fresh ? {} : prior.shared;
+  const lead=reset(local) ? 'right' : reset(remote) || known || local.trades.length>=remote.trades.length ? 'left' : 'right';
+  const shared={top:{},settings:{},accounts:{}};
+  for (const k of new Set([...Object.keys(local),...Object.keys(remote)])) {
+    if (OWN_TOP.has(k) || BLOCKED.has(k)) continue;
+    const v=agree(old.top?.[k],bare(local[k]),bare(remote[k]),lead);
+    if (v===undefined) { delete left[k]; delete right[k]; continue; }
+    shared.top[k]=v; left[k]=own(v,local[k]); right[k]=own(v,remote[k]);
+  }
+  const ls=bare(without(local.settings,OWN_SETTINGS)), rs=bare(without(remote.settings,OWN_SETTINGS));
+  for (const k of new Set([...Object.keys(ls),...Object.keys(rs)])) {
+    // Rules enforced on live orders: with nothing agreed yet, the ones already in force here stay.
+    const v=agree(old.settings?.[k],ls[k],rs[k],fresh && k==='riskEnforce' && !reset(local) ? 'left' : lead);
+    if (v!==undefined) shared.settings[k]=v;
+  }
+  const settings=mine=>({...Object.fromEntries(Object.entries(mine || {}).filter(([k])=>OWN_SETTINGS.has(k))),
+    ...Object.fromEntries(Object.entries(shared.settings).map(([k,v])=>[k,own(v,mine?.[k])]))});
+  if (local.settings || remote.settings) { left.settings=settings(local.settings); right.settings=settings(remote.settings); }
+  const L=new Map(left.accounts.map(a=>[a.id,a])), R=new Map(right.accounts.map(a=>[a.id,a]));
+  for (const id of new Set([...L.keys(),...R.keys()])) {
+    const l=L.get(id), r=R.get(id), was=old.accounts?.[id];
+    if (!l || !r) {
+      if (was) { shared.accounts[id]=was; continue; } // removed on one side: not brought back, not removed for you
+      const copy={...without(l || r,OWN_ACCOUNT),autoSync:false};
+      (l ? R : L).set(id,copy); shared.accounts[id]=without(copy,OWN_ACCOUNT); continue;
+    }
+    const a=without(l,OWN_ACCOUNT), b=without(r,OWN_ACCOUNT);
+    // Older versions wrote the trader's own limits over the firm's here. The standalone copy still has the firm's.
+    if (!was && l.rfxSyncedAt) for (const k of ['maxDrawdown','profitTarget']) if (Number(b[k])>0) a[k]=b[k];
+    const v=shared.accounts[id]=agree(was,a,b,lead);
+    const mine=x=>Object.fromEntries(Object.entries(x).filter(([k])=>OWN_ACCOUNT.has(k)));
+    L.set(id,{...v,...mine(l)}); R.set(id,{...v,...mine(r)});
+  }
+  left.accounts=[...L.values()]; right.accounts=[...R.values()];
+  return shared;
+}
+
 export function reconcile(local, remote, prior = {}) {
+  local=foldCopies(local); remote=foldCopies(remote);
   const report={conflicts:0,list:[]}, base={}, left={...local}, right={...remote};
   const unique = list => {
     const byId = new Map();
@@ -116,6 +199,11 @@ export function reconcile(local, remote, prior = {}) {
         b.delete(id); b.set(match,{...t,id:match});
       }
     }
+    // Broker fills re-paired here: the old trade is wrong there too, unless you wrote on it.
+    if (trades) {
+      const replaced=new Set(local.settings?.connect?.replaced || []);
+      for (const [id,t] of [...b]) if (t.connId && replaced.has(t.connId) && !a.has(id) && !t.atasId && !annotated(t)) { b.delete(id); old.delete(id); }
+    }
     const addedLeft=[],addedRight=[];
     for (const id of new Set([...a.keys(), ...b.keys()])) {
       const l=a.get(id),r=b.get(id);
@@ -139,8 +227,8 @@ export function reconcile(local, remote, prior = {}) {
     right[key]=materialize(b,addedRight);
     base[key]=[...next];
   }
-  // Only create a missing account for imported trades. Never share settings,
-  // active risk rules, credentials, broker balances or connection cursors.
+  // A trade always has its account, even one removed on this side. Credentials, broker balances and
+  // connection cursors are never shared.
   for (const [target,source] of [[left,remote],[right,local]]) {
     const accounts=unique(target.accounts);
     const needed=new Set(target.trades.map(t=>t.accountId));
@@ -150,6 +238,7 @@ export function reconcile(local, remote, prior = {}) {
     }
     target.accounts=[...accounts.values()];
   }
+  base.shared=shareRest(local,remote,left,right,prior);
   return {left,right,base,report};
 }
 
@@ -168,7 +257,7 @@ export function settle(prior, item, side) {
   rows.set(id,put(rows.get(id),rest));
   return {...prior,[key]:[...rows]};
 }
-const KEEP=8;
+const KEEP=6, DAYS=7;
 
 export function standaloneSync(dir,data,notify) {
   let config=null, busy=false, previous='', retry=false;
@@ -177,12 +266,14 @@ export function standaloneSync(dir,data,notify) {
   notify=message=>{state.status=message;say(message);};
   const syncDir=path.join(dir,'sync');
   const priorFile=folder=>path.join(syncDir,digest(folder)+'.json');
-  /** Both journals as they were before a sync changed them, so any sync can be undone. The newest few are kept. */
+  /** Both journals as they were before a sync changed them, so any sync can be undone: the newest few, and each day's first. */
   const snapshot=(local,peer)=>{
     const at=new Date().toISOString().replace(/[:.]/g,'-');
     atomic(path.join(syncDir,'before-'+at+'.json'),JSON.stringify({at:new Date().toISOString(),local,standalone:peer}));
     const list=fs.readdirSync(syncDir).filter(f=>/^before-[\dTZ-]+\.json$/.test(f)).sort();
-    for (const f of list.slice(0,-KEEP)) fs.rmSync(path.join(syncDir,f),{force:true});
+    const day=f=>f.slice(7,17), days=[...new Set(list.map(day))].slice(-DAYS);
+    const first=new Set(days.map(d=>list.find(f=>day(f)===d)));
+    for (const f of list.slice(0,-KEEP)) if (!first.has(f)) fs.rmSync(path.join(syncDir,f),{force:true});
   };
   const tick=async()=>{
     const pair=config;

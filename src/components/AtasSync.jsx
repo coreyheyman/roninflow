@@ -8,6 +8,8 @@ import { standardOffset } from '../lib/importers';
 import { fmtDate, fmtTime12, fmtMoney, wallClock } from '../lib/stats';
 import { platformName } from '../lib/connectors';
 import { primaryConnection } from '../lib/primaryConnection';
+import { platformWords } from '../lib/platformWords';
+import { IS_RFX } from '../lib/rfxHost';
 import { takesBalance } from '../lib/balance';
 
 const Ctx = createContext({ status: {}, open: () => {}, checkNow: () => {} });
@@ -113,23 +115,42 @@ export function AtasSyncProvider({ children }) {
   );
 }
 
-export function SyncPill() {
+const INSIDE_RFX = IS_RFX || (typeof window !== 'undefined' && !!window.rfxDesktop);
+let chosenAsked = null; // the price-data platform from Settings, asked for once per page
+const askChosen = () => (chosenAsked ||= fetch('/api/candles/config').then((r) => (r.ok ? r.json() : null)).then((c) => c?.addonSource || null).catch(() => { chosenAsked = null; return null; }));
+
+/** The journal's main connection, and what's behind it. */
+function usePrimary() {
   const { state } = useStore();
-  const { status, open } = useAtasSync();
+  const { status } = useAtasSync();
   const connect = useConnect();
-  const refreshConnect = connect.refresh;
-  useEffect(() => { refreshConnect(); const t = setInterval(refreshConnect, 20000); return () => clearInterval(t); }, [refreshConnect]);
   // the platform picked for price data in Settings counts as the main one when two are live
   const [chosen, setChosen] = useState(null);
-  useEffect(() => { fetch('/api/candles/config').then((r) => (r.ok ? r.json() : null)).then((c) => setChosen(c?.addonSource || null)).catch(() => {}); }, []);
+  useEffect(() => { let alive = true; askChosen().then((c) => { if (alive) setChosen(c); }); return () => { alive = false; }; }, []);
   const on = state.settings.sync?.enabled;
   const atasLive = on && status.receiver === 'online' && status.addon === 'live';
   // ATAS counts once this journal uses it (it has sent something, or it was picked in setup)
   const atasUsed = atasLive || !!status.heartbeat?.at || (state.settings.platforms || []).includes('atas') || state.trades.some((t) => t.atasId);
   const primary = primaryConnection({
     atas: { used: atasUsed, live: atasLive, heartbeatAt: status.heartbeat?.at, lastTradeAt: state.settings.sync?.lastSync },
-    sources: connect.status?.sources, chosen, platforms: state.settings.platforms, insideRfx: !!window.rfxDesktop,
+    sources: connect.status?.sources, chosen, platforms: state.settings.platforms, insideRfx: INSIDE_RFX,
   });
+  return { primary, on, atasLive, loaded: !!connect.status };
+}
+
+/** The trader's own platform, for wording: { id, known, name, Name, isAtas }. */
+export function usePlatform() {
+  const { refresh } = useConnect();
+  const { primary, loaded } = usePrimary();
+  useEffect(() => { if (!loaded) refresh(); }, [loaded, refresh]);
+  return platformWords(primary?.id, INSIDE_RFX);
+}
+
+export function SyncPill() {
+  const { status, open } = useAtasSync();
+  const { refresh: refreshConnect } = useConnect();
+  useEffect(() => { refreshConnect(); const t = setInterval(refreshConnect, 20000); return () => clearInterval(t); }, [refreshConnect]);
+  const { primary, on, atasLive } = usePrimary();
   if (!primary) return null;
   if (primary.id === 'atas' || status.remote) {
     const color = !on ? 'var(--muted-2)' : atasLive ? 'var(--primary)' : status.receiver === 'online' ? 'var(--warn)' : 'var(--muted-2)';

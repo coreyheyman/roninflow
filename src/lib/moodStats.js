@@ -1,7 +1,7 @@
 // Daily diary mental-state analytics: mood (pre/post), sleep, focus, and execution vs. trading performance.
 import { groupByDay, inRange, toDate } from './stats.js';
 import { checkedInFirst } from './diaryRecord.js';
-import { isWin, isLoss } from './stats';
+import { isWin, isLoss } from './stats.js';
 
 /** Fewer days than this on either side, and a difference between them says little. */
 export const ENOUGH_DAYS = 15;

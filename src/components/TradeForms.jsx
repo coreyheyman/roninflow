@@ -97,7 +97,7 @@ export function TradeFormModal({ open, onClose, trade }) {
 
   return (
     <Modal open={open} onClose={onClose} width={720}>
-      <ModalHead title={trade ? 'Edit trade' : 'Add trade'} sub={trade ? `${trade.symbol} · ${fmtDate(trade.entry)}` : 'Log a trade manually — use Import for ATAS / broker files'} onClose={onClose} />
+      <ModalHead title={trade ? 'Edit trade' : 'Add trade'} sub={trade ? `${trade.symbol} · ${fmtDate(trade.entry)}` : 'Log a trade manually — use Import for files from your platform or broker'} onClose={onClose} />
       <div className="modal-body form-grid">
           <div className="field">
             <label className="label">Account</label>

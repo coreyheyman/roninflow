@@ -9,12 +9,14 @@ import { mergeTwins } from './twins.js';
 
 const localIso = (iso) => wallClock(iso); // instant → wall-clock time in your time zone
 const BROKER = ['accountId', 'symbol', 'contract', 'direction', 'qty', 'entry', 'exit', 'entryPrice', 'exitPrice', 'fees', 'pnl'];
-const annotated = (t) => t.reviewed || t.plan || (t.notes && String(t.notes).trim()) || t.tags?.length || t.screenshots?.length || t.blockers?.length || t.rating || t.strategyId;
+// What you wrote yourself. `plan` (stop and target) is not in here: planCollector.js fills that in from the orders.
+export const annotated = (t) => t.reviewed || (t.notes && String(t.notes).trim()) || t.tags?.length || t.screenshots?.length || t.blockers?.length || t.rating || t.strategyId;
 const ms = (iso) => new Date(iso).getTime();
 
 export function applyConnectBatch(state, records, cursor, balances) {
   const sync = state.settings.connect || {};
   const skip = new Set(state.settings.sync?.skip || []);
+  const foldedInto = new Set(sync.folded || []); // copies of an account already merged into the real one (sameAccount.js)
   let trades = [...state.trades];
   const accounts = [...state.accounts];
   const byConn = new Map(trades.map((t, i) => [t.connId, i]).filter(([k]) => k));
@@ -22,16 +24,19 @@ export function applyConnectBatch(state, records, cursor, balances) {
   const fresh = [];
   const drop = new Set();
   const newAccounts = [];
+  // Trades the broker's own fills have since corrected away, so the standalone journal can let go of its copy too.
+  const replaced = new Set(sync.replaced || []);
 
   // A correction in the same import supersedes its earlier record.
   for (const r of new Map(records.map(row => [row.id, row])).values()) {
+    if (foldedInto.has(r.account)) { skipped++; continue; }
     if (r.removed) {
       const i = byConn.get(r.id);
       if (i !== undefined && trades[i].atasId) {
         // Removing a connector correction cannot erase an independent ATAS record.
         const {connId, ...kept} = trades[i];
         trades[i] = kept;
-      } else if (i !== undefined && !annotated(trades[i])) { drop.add(i); removed++; }
+      } else if (i !== undefined && !annotated(trades[i])) { drop.add(i); removed++; replaced.add(r.id); }
       continue;
     }
     if (r.pnl === null || r.pnl === undefined || !r.entry) { skipped++; continue; }
@@ -80,6 +85,7 @@ export function applyConnectBatch(state, records, cursor, balances) {
     if (j >= 0) { trades[j] = { ...trades[j], connId: r.id, sharedFrom: undefined }; byConn.set(r.id, j); linked++; continue; }
     fresh.push({ id: uid('t'), ...broker, connId: r.id, source: r.source, tags: [], notes: '', rating: 0, reviewed: false, screenshots: [], strategyId: null });
     byConn.set(r.id, -1);
+    replaced.delete(r.id);
     added++;
   }
   if (drop.size) trades = trades.filter((_, i) => !drop.has(i));
@@ -105,7 +111,7 @@ export function applyConnectBatch(state, records, cursor, balances) {
       if (k >= 0) accounts[k] = { ...accounts[k], initial: Math.round((live - known) * 100) / 100 };
     }
   }
-  const next = { ...state, accounts, trades: mergeTwins([...fresh.reverse(), ...trades]), settings: { ...state.settings, sync: syncSettings, connect: { ...sync, lastSync: new Date().toISOString(), ...(cursor != null ? { cursor } : {}) } } };
+  const next = { ...state, accounts, trades: mergeTwins([...fresh.reverse(), ...trades]), settings: { ...state.settings, sync: syncSettings, connect: { ...sync, ...(replaced.size || sync.replaced ? { replaced: [...replaced].slice(-1000) } : {}), lastSync: new Date().toISOString(), ...(cursor != null ? { cursor } : {}) } } };
   if (added) {
     const net = fresh.reduce((s, t) => s + t.pnl, 0);
     const from = [...new Set(fresh.map((t) => platformName(t.source)))].join(', ');

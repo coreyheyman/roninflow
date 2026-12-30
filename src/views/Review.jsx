@@ -648,7 +648,7 @@ function PeriodPnl({ period, label, net }) {
     <div>
       <div className="rv-tile-l">{label}</div>
       <div className={`rv-hval ${tone.money(total)}`} style={{ fontSize: 40 }}><Private>{money0(total)}</Private></div>
-      {gap !== 0 && <div className="muted" style={{ fontSize: 12, marginTop: 2 }} title="P&L is your ATAS balance minus your starting balance. The adjustment is what the journal's trades don't account for (missing fills, account fees…), so it isn't in the quarter or month figures.">Trades <Private>{money0(net)}</Private> · balance adj. <Private>{fmtMoney(gap, { sign: true, dp: 0 })}</Private></div>}
+      {gap !== 0 && <div className="muted" style={{ fontSize: 12, marginTop: 2 }} title="P&L is the balance your platform reports minus your starting balance. The adjustment is what the journal's trades don't account for (missing fills, account fees…), so it isn't in the quarter or month figures.">Trades <Private>{money0(net)}</Private> · balance adj. <Private>{fmtMoney(gap, { sign: true, dp: 0 })}</Private></div>}
     </div>
   );
 }
