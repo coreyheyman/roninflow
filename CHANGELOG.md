@@ -2,9 +2,11 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
-## Unreleased
+## 2.6.3
 
 - **Win rate leaves breakevens out:** win rate is now wins ÷ (wins + losses). A breakeven trade, including anything inside your Breakeven range, counts as neither, so it no longer pulls your win rate down. For example, 19 wins, 4 losses and 17 breakevens is 83%, not 48%. This applies everywhere a win rate shows: the dashboard, journal, calendar, diary, reviews, strategies, mood charts and the coach.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall.
 
 ## 2.6.2
 
