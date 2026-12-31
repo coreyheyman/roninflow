@@ -15,6 +15,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createAtasHandler } from './atas-sync.js';
@@ -71,19 +72,42 @@ const TYPES = {
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
   '.webmanifest': 'application/manifest+json', '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.map': 'application/json', '.txt': 'text/plain',
 };
+// Text files go out compressed (brotli, or gzip for older browsers): the app's script is about 1.9 MB as built and
+// about 0.5 MB compressed, which is what makes the first load quick on a phone. Each file is compressed once per build.
+const COMPRESS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.webmanifest', '.txt', '.map']);
+const packed = new Map(); // file → { stamp, br, gz }
+function sendFile(req, res, target, data, mtimeMs) {
+  const ext = path.extname(target).toLowerCase();
+  res.setHeader('Content-Type', TYPES[ext] || 'application/octet-stream');
+  res.setHeader('Cache-Control', target.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
+  const accept = String(req.headers['accept-encoding'] || '');
+  const enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gz' : null;
+  if (!COMPRESS.has(ext) || data.length < 1024) return res.end(data);
+  res.setHeader('Vary', 'Accept-Encoding');
+  if (!enc) return res.end(data);
+  const stamp = `${mtimeMs}:${data.length}`;
+  let p = packed.get(target);
+  if (!p || p.stamp !== stamp) { p = { stamp }; packed.set(target, p); }
+  if (!p[enc]) {
+    p[enc] = enc === 'br'
+      ? zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.length } })
+      : zlib.gzipSync(data, { level: 6 });
+  }
+  res.setHeader('Content-Encoding', enc === 'br' ? 'br' : 'gzip');
+  res.end(p[enc]);
+}
 function serveStatic(req, res) {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (p === '/') p = '/index.html';
   const file = path.normalize(path.join(DIST, p));
-  if (!file.startsWith(DIST)) { res.statusCode = 403; return res.end(); }
+  if (file !== DIST && !file.startsWith(DIST + path.sep)) { res.statusCode = 403; return res.end(); } // inside dist only, not a folder whose name starts the same
   fs.stat(file, (err, st) => {
     const target = !err && st.isFile() ? file : path.join(DIST, 'index.html'); // app uses #/routes; fall back to index
     fs.readFile(target, (e, data) => {
       if (e) { res.statusCode = 503; res.setHeader('Content-Type', 'text/plain'); return res.end('RoninFlow has not been built yet. Run "npm run build" in the project folder.'); }
-      const ext = path.extname(target).toLowerCase();
-      res.setHeader('Content-Type', TYPES[ext] || 'application/octet-stream');
-      res.setHeader('Cache-Control', target.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
-      res.end(data);
+      let mtimeMs = 0;
+      try { mtimeMs = target === file ? st.mtimeMs : fs.statSync(target).mtimeMs; } catch { /* sent uncached */ }
+      sendFile(req, res, target, data, mtimeMs);
     });
   });
 }
@@ -171,6 +195,8 @@ function replicaApi(req, res, isReplica, loopback) {
   const route = new URL(req.url, 'http://x').pathname.replace(/^\/api\/replica/, '') || '/';
   // The deploy script (on this PC) fetches the key to hand to the home server.
   if (route === '/key' && req.method === 'POST') return loopback ? sendJson(res, 200, { key: config.replicaKey(true) }) : sendJson(res, 403, { error: 'PC only' });
+  // pages ask whether they're on the home server's copy; this is the PC (answered plainly so browsers don't log an error)
+  if (route === '/status' && req.method === 'GET' && !isReplica) return sendJson(res, 200, { role: 'pc' });
   if (!isReplica) return sendJson(res, 403, { error: 'forbidden' });
   if (route === '/auth') { const c = config.get(); return sendJson(res, 200, { pinHash: c.pinHash, pinSalt: c.pinSalt, pwHash: c.pwHash, pwSalt: c.pwSalt }); }
   if (route === '/app') return sendJson(res, 200, appManifest());

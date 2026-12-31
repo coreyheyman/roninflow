@@ -2,6 +2,17 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+
+**Fixes**
+- **Open trades:** a trade that hasn't closed yet (no exit time) no longer breaks the Trading Journal page, editing that trade, sorting by exit time, the day's P&L curve in the diary, or duplicate checks on import. Its exit shows as "Open".
+- **Home server:** the journal now only serves files from inside its own app folder, even for unusual addresses.
+
+**Faster**
+- **First load:** the app's files are sent compressed: about 0.5 MB instead of 1.9 MB, so the journal opens much faster on a phone or over Tailscale. The home-server copy does the same.
+- **Daily Diary:** shows your newest days first and adds more as you scroll, so a journal with years of trades opens in about a second instead of several.
+- **Quieter console:** pages no longer log a refused request on every load when checking whether they're on the home server's copy.
+
 ## 2.6.1
 
 - **RoninFlowX accounts:** copies of the same account that RoninFlowX's built-in journal makes are now merged into one, with their trades and notes kept.

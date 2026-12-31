@@ -65,7 +65,7 @@ export function TradeFormModal({ open, onClose, trade }) {
     if (trade) {
       return {
         accountId: trade.accountId, symbol: trade.symbol, direction: trade.direction, date: trade.entry.slice(0, 10),
-        entryTime: trade.entry.slice(11, 19), exitDate: trade.exit.slice(0, 10), exitTime: trade.exit.slice(11, 19), qty: trade.qty, entryPrice: trade.entryPrice,
+        entryTime: trade.entry.slice(11, 19), exitDate: (trade.exit || '').slice(0, 10), exitTime: (trade.exit || '').slice(11, 19), qty: trade.qty, entryPrice: trade.entryPrice,
         exitPrice: trade.exitPrice, fees: trade.fees, pnl: trade.pnl, manualPnl: true, strategyId: trade.strategyId || '', tags: trade.tags || [], notes: trade.notes || '',
       };
     }

@@ -25,7 +25,9 @@ export function wallClock(v) {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`;
 }
 export const dayKey = (iso) => iso.slice(0, 10);
-export const toDate = (iso) => new Date(iso.length === 10 ? iso + 'T00:00:00' : iso);
+export const toDate = (iso) => { const v = iso == null ? '' : String(iso); return new Date(v.length === 10 ? v + 'T00:00:00' : v); };
+/** Whether a date or time can be shown: an open trade has no exit, and an import can leave a field blank. */
+const shown = (d) => Number.isFinite(d.getTime());
 export const todayKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -33,14 +35,17 @@ export const todayKey = () => {
 export const keyOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const fmtDate = (iso) => {
   const d = toDate(iso);
+  if (!shown(d)) return '—';
   return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 };
 export const fmtShortDate = (iso) => {
   const d = toDate(iso);
+  if (!shown(d)) return '—';
   return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
 };
 export const fmtTime12 = (iso) => {
   const d = toDate(iso);
+  if (!shown(d)) return '—';
   let h = d.getHours();
   const ap = h >= 12 ? 'PM' : 'AM';
   h = h % 12 || 12;
@@ -48,9 +53,10 @@ export const fmtTime12 = (iso) => {
 };
 export const fmtTime24 = (iso) => {
   const d = toDate(iso);
+  if (!shown(d)) return '—';
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
-export const holdSeconds = (t) => Math.max(0, (toDate(t.exit) - toDate(t.entry)) / 1000);
+export const holdSeconds = (t) => { const s = (toDate(t.exit) - toDate(t.entry)) / 1000; return Number.isFinite(s) ? Math.max(0, s) : 0; };
 const median = (arr) => {
   if (!arr.length) return 0;
   const s = [...arr].sort((a, b) => a - b);
