@@ -156,6 +156,8 @@ export const breakevenRange = () => beBand;
 export const isWin = (t) => conv(Number(t?.pnl) || 0) > beBand;
 export const isLoss = (t) => conv(Number(t?.pnl) || 0) < -beBand;
 export const isBe = (t) => !isWin(t) && !isLoss(t);
+/** Win rate in percent: wins out of wins and losses. A breakeven trade counts as neither, so it can't pull the rate down. */
+export const winPct = (wins, losses) => (wins + losses ? (wins / (wins + losses)) * 100 : 0);
 export const result = (t) => (isWin(t) ? 'win' : isLoss(t) ? 'loss' : 'be');
 /** A day's or week's total as the calendar colors it. With no breakeven range a flat day stays green, as before. */
 export const dayOutcome = (net) => { const v = conv(Number(net) || 0); return beBand > 0 && Math.abs(v) <= beBand ? 'be' : v >= 0 ? 'win' : 'loss'; };
@@ -210,7 +212,7 @@ export function summarize(trades) {
     wins: wins.length,
     losses: losses.length,
     be: be.length,
-    winRate: count ? (wins.length / count) * 100 : 0,
+    winRate: winPct(wins.length, losses.length),
     grossProfit,
     grossLoss,
     profitFactor: grossLoss ? grossProfit / grossLoss : grossProfit ? Infinity : 0,

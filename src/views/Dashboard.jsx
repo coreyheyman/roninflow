@@ -22,7 +22,7 @@ import { CATEGORIES, WIDGETS, dashboardList, freeName, layoutFor, optionOf, pres
 import { IS_RFX, RFX_DASH_KEY } from '../lib/rfxHost';
 import {
   summarize, equityCurve, inRange, mostTraded, fmtShortDate, fmtDate, fmtTime12, fmtTime24, fmtHold, pfText, groupByDay, sortByEntry, pctChange,
-  WEEKDAYS, toDate, fmtMoney, keyOf, sortByClose, money0, perfRatio, maxDrawdown, romad, ratioText, holdSeconds, datePresets, todayKey, closeDay, isWin, result
+  WEEKDAYS, toDate, fmtMoney, keyOf, sortByClose, money0, perfRatio, maxDrawdown, romad, ratioText, holdSeconds, datePresets, todayKey, closeDay, isWin, result, winPct, isLoss
 } from '../lib/stats';
 
 function previousRange(range, allTrades) {
@@ -533,7 +533,7 @@ function Breakdown({ item, c }) {
   }, [trades, item.id, state.strategies]);
   const rows = groups.map(({ label, list }) => {
     const pnl = list.reduce((a, t) => a + t.pnl, 0);
-    const wr = (list.filter(isWin).length / list.length) * 100;
+    const wr = winPct(list.filter(isWin).length, list.filter(isLoss).length);
     return { label, value: metric === 'winRate' ? wr : metric === 'count' ? list.length : pnl, extra: metric === 'count' ? `${Math.round(wr)}%` : `${list.length} trade${list.length === 1 ? '' : 's'}` };
   });
   const bars = metric === 'winRate' ? <HBars rows={rows} fmt={(v) => `${v.toFixed(0)}%`} mid={50} oneSided /> : metric === 'count' ? <HBars rows={rows} fmt={(v) => String(v)} mid={null} oneSided /> : <HBars rows={rows} />;
@@ -569,17 +569,17 @@ function CrossAnalysis({ item, c }) {
   const rows = useMemo(() => {
     const by = new Map();
     for (const t of trades) {
-      if (!by.has(t.symbol)) by.set(t.symbol, { symbol: t.symbol, n: 0, cells: cols.map(() => ({ pnl: 0, n: 0, wins: 0 })) });
+      if (!by.has(t.symbol)) by.set(t.symbol, { symbol: t.symbol, n: 0, cells: cols.map(() => ({ pnl: 0, n: 0, wins: 0, losses: 0 })) });
       const r = by.get(t.symbol);
       const cell = r.cells[of(toDate(closeDay(t)))];
-      cell.pnl += t.pnl; cell.n += 1; if (isWin(t)) cell.wins += 1; r.n += 1;
+      cell.pnl += t.pnl; cell.n += 1; if (isWin(t)) cell.wins += 1; else if (isLoss(t)) cell.losses += 1; r.n += 1;
     }
     return [...by.values()].sort((a, b) => b.n - a.n);
   }, [trades, period]); // eslint-disable-line react-hooks/exhaustive-deps
   const max = Math.max(1, ...rows.flatMap((r) => r.cells.map((x) => Math.abs(x.pnl))));
   const shade = (x) => {
     if (!x.n) return {};
-    if (metric === 'winRate') { const wr = x.wins / x.n; const k = Math.min(1, Math.abs(wr - 0.5) * 2); return { '--cx': wr >= 0.5 ? 'var(--pos)' : 'var(--neg)', '--cxa': `${Math.round(30 + k * 55)}%` }; }
+    if (metric === 'winRate') { const wr = winPct(x.wins, x.losses) / 100; const k = Math.min(1, Math.abs(wr - 0.5) * 2); return { '--cx': wr >= 0.5 ? 'var(--pos)' : 'var(--neg)', '--cxa': `${Math.round(30 + k * 55)}%` }; }
     const k = Math.min(1, Math.sqrt(Math.abs(x.pnl) / max));
     return { '--cx': x.pnl >= 0 ? 'var(--pos)' : 'var(--neg)', '--cxa': `${Math.round(30 + k * 55)}%` };
   };
@@ -604,7 +604,7 @@ function CrossAnalysis({ item, c }) {
                 {r.cells.map((x, i) => (
                   <td key={i}>
                     <div className={`cross-cell ${x.n ? 'on' : ''}`} style={shade(x)} title={x.n ? `${r.symbol} · ${cols[i]}\n${x.n} trade${x.n === 1 ? '' : 's'} · ${Math.round((x.wins / x.n) * 100)}% win rate · ${fmtMoney(x.pnl, { sign: true })}` : `${r.symbol} · ${cols[i]}: no trades`}>
-                      {!x.n ? '—' : metric === 'winRate' ? `${Math.round((x.wins / x.n) * 100)}%` : <Private>{compactMoney(x.pnl)}</Private>}
+                      {!x.n ? '—' : metric === 'winRate' ? `${Math.round(winPct(x.wins, x.losses))}%` : <Private>{compactMoney(x.pnl)}</Private>}
                     </div>
                   </td>
                 ))}
@@ -663,7 +663,7 @@ function Recent({ trades, onOpen, priv }) {
 }
 
 function LongShort({ trades }) {
-  const side = (d) => { const l = trades.filter((t) => t.direction === d); return { n: l.length, pnl: l.reduce((a, t) => a + t.pnl, 0), wr: l.length ? (l.filter(isWin).length / l.length) * 100 : 0 }; };
+  const side = (d) => { const l = trades.filter((t) => t.direction === d); return { n: l.length, pnl: l.reduce((a, t) => a + t.pnl, 0), wr: winPct(l.filter(isWin).length, l.filter(isLoss).length) }; };
   const L = side('Long'), S = side('Short');
   const tot = L.n + S.n || 1;
   const Col = ({ label, v, cls }) => (
@@ -708,7 +708,7 @@ function RiskW() {
 function AvgDayPanel({ days }) {
   const up = days.filter((d) => d.net > 0), dn = days.filter((d) => d.net < 0);
   const avg = (a) => (a.length ? a.reduce((x, d) => x + d.net, 0) / a.length : 0);
-  return <AvgWinLoss title="Average Day" unit="day" win={avg(up)} loss={Math.abs(avg(dn))} wins={up.length} losses={dn.length} total={days.length} winRate={days.length ? (up.length / days.length) * 100 : 0} avg={avg(days)} rateLabel="Your green-day rate" />;
+  return <AvgWinLoss title="Average Day" unit="day" win={avg(up)} loss={Math.abs(avg(dn))} wins={up.length} losses={dn.length} total={days.length} winRate={winPct(up.length, dn.length)} avg={avg(days)} rateLabel="Your green-day rate" />;
 }
 
 /** Average winner vs average loser, with reward:risk and the hit rate needed to break even. */

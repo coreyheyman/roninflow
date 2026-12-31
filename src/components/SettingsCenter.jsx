@@ -95,7 +95,7 @@ function General({ onCurrency, onPlaybook }) {
           <input id="be-range" className="input" type="number" min="0" step="0.5" style={{ width: 110 }} value={state.settings.breakeven ?? 0}
             onChange={(e) => setSetting('breakeven', Math.max(0, Number(e.target.value) || 0))} />
         </div>
-        <span className="muted" style={{ fontSize: 12, marginTop: 6 }}>{Number(state.settings.breakeven) > 0 ? `A trade that closes within ${fmtMoney(Number(state.settings.breakeven), { raw: true })} of zero, after fees, counts as breakeven instead of a win or a loss.` : 'Only a trade that closes at exactly zero counts as breakeven.'} Used by win rate, win and loss counts and averages, the calendar, filters and the coach. Your P&L doesn’t change.</span>
+        <span className="muted" style={{ fontSize: 12, marginTop: 6 }}>{Number(state.settings.breakeven) > 0 ? `A trade that closes within ${fmtMoney(Number(state.settings.breakeven), { raw: true })} of zero, after fees, counts as breakeven instead of a win or a loss, and isn’t counted in your win rate.` : 'Only a trade that closes at exactly zero counts as breakeven.'} Used by win rate, win and loss counts and averages, the calendar, filters and the coach. Your P&L doesn’t change.</span>
       </div>
       <div className="field">
         <label className="label">Count a trade on</label>

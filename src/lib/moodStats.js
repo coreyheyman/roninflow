@@ -1,5 +1,5 @@
 // Daily diary mental-state analytics: mood (pre/post), sleep, focus, and execution vs. trading performance.
-import { groupByDay, inRange, toDate } from './stats.js';
+import { groupByDay, inRange, toDate, winPct } from './stats.js';
 import { checkedInFirst } from './diaryRecord.js';
 import { isWin, isLoss } from './stats.js';
 
@@ -82,7 +82,7 @@ export function moodBreakdown(trades, diary = {}, factorKey = 'mood') {
   const factor = MOOD_FACTORS[factorKey] || MOOD_FACTORS.mood;
   const buckets = new Map();
   for (let r = 5; r >= 1; r--) {
-    buckets.set(r, { rating: r, label: ratingLabel(factor.kind, r), short: ratingShort(factor.kind, r), days: 0, trades: 0, wins: 0, net: 0, grossWin: 0, grossLoss: 0, blockers: 0, flaggedTrades: 0, starts: [], nets: [] });
+    buckets.set(r, { rating: r, label: ratingLabel(factor.kind, r), short: ratingShort(factor.kind, r), days: 0, trades: 0, wins: 0, losses: 0, net: 0, grossWin: 0, grossLoss: 0, blockers: 0, flaggedTrades: 0, starts: [], nets: [] });
   }
 
   const byDay = groupByDay(trades);
@@ -105,7 +105,7 @@ export function moodBreakdown(trades, diary = {}, factorKey = 'mood') {
       loggedTrades += 1;
       b.net += t.pnl;
       if (isWin(t)) { b.wins += 1; b.grossWin += t.pnl; }
-      else if (isLoss(t)) b.grossLoss += -t.pnl;
+      else if (isLoss(t)) { b.losses += 1; b.grossLoss += -t.pnl; }
       const blks = Array.isArray(t.blockers) ? t.blockers.length : 0;
       if (blks > 0) { b.flaggedTrades += 1; b.blockers += blks; }
     }
@@ -113,7 +113,7 @@ export function moodBreakdown(trades, diary = {}, factorKey = 'mood') {
 
   const rows = [...buckets.values()].map((b) => ({
     ...b,
-    winRate: b.trades ? (b.wins / b.trades) * 100 : 0,
+    winRate: winPct(b.wins, b.losses),
     avgTrade: b.trades ? b.net / b.trades : 0,
     avgDay: b.days ? b.net / b.days : 0,
     profitFactor: b.grossLoss ? b.grossWin / b.grossLoss : b.grossWin > 0 ? Infinity : 0,
@@ -125,10 +125,10 @@ export function moodBreakdown(trades, diary = {}, factorKey = 'mood') {
     const days = list.reduce((a, r) => a + r.days, 0);
     const n = list.reduce((a, r) => a + r.trades, 0);
     const net = list.reduce((a, r) => a + r.net, 0);
-    const wins = list.reduce((a, r) => a + r.wins, 0);
+    const wins = list.reduce((a, r) => a + r.wins, 0), losses = list.reduce((a, r) => a + (r.losses || 0), 0);
     const starts = list.flatMap((r) => r.starts).sort((a, b) => a - b), nets = list.flatMap((r) => r.nets);
     const mean = days ? nets.reduce((a, b) => a + b, 0) / days : 0, spread = days > 1 ? nets.reduce((a, v) => a + (v - mean) ** 2, 0) / (days - 1) / days : 0;
-    return { days, trades: n, net, avgDay: days ? net / days : 0, winRate: n ? (wins / n) * 100 : 0, start: starts.length ? starts[Math.floor(starts.length / 2)] : null, spread };
+    return { days, trades: n, net, avgDay: days ? net / days : 0, winRate: winPct(wins, losses), start: starts.length ? starts[Math.floor(starts.length / 2)] : null, spread };
   };
   const high = sumGroup(rows.filter((r) => r.rating >= 4));
   const low = sumGroup(rows.filter((r) => r.rating <= 2));

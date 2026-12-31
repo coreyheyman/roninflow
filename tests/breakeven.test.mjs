@@ -25,7 +25,7 @@ test('breakeven range: trades within the range are breakeven, P&L is untouched',
   const s = summarize(trades);
   assert.deepEqual([s.wins, s.losses, s.be], [1, 1, 3]);
   assert.equal(s.net, 63.5);
-  assert.equal(s.winRate, 20);
+  assert.equal(s.winRate, 50); // 1 win, 1 loss: the 3 breakevens count as neither
   assert.equal(s.avgWin, 120);
   assert.equal(s.avgLoss, -60);
   assert.equal(dayOutcome(-3), 'be');
@@ -54,4 +54,13 @@ test('breakeven range: stat rows follow it', () => {
   const { wins, losses, flat } = reconcile(trades);
   assert.deepEqual([wins, losses, flat], [1, 1, 3]);
   setBreakeven(0);
+});
+
+test('win rate leaves breakeven trades out: wins ÷ (wins + losses)', async () => {
+  const { winPct } = await import('../src/lib/stats.js');
+  assert.equal(Math.round(winPct(19, 4)), 83); // the Reddit example: L 4, BE 17, W 19 is 83%, not 48%
+  assert.equal(winPct(0, 0), 0);
+  setBreakeven(0); setCurrency({ code: 'USD' });
+  const s = summarize([at(10, 1), at(0, 3), at(-10, 5), at(0, 7)]);
+  assert.equal(s.winRate, 50);
 });
