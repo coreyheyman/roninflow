@@ -172,15 +172,16 @@ jobs:
           name: app
           path: roninflow
       - run: cd roninflow && zip -qr ../RoninFlow-${{ needs.build.outputs.version }}.zip .
-      - name: Checksums (the in-app updater refuses to run an installer without them)
-        run: |
-          (cd out && sha256sum *.exe *.tar.gz) > SHA256SUMS.txt
-          sha256sum RoninFlow-${{ needs.build.outputs.version }}.zip >> SHA256SUMS.txt
-          cat SHA256SUMS.txt
       - uses: actions/checkout@v4
         with:
           path: src
-          sparse-checkout: CHANGELOG.md
+      - name: Source package (copies that run from the source code update themselves from it in the app)
+        run: git -C src archive --format=tar.gz --prefix=roninflow/ -o "$PWD/RoninFlow-${{ needs.build.outputs.version }}-source.tar.gz" HEAD
+      - name: Checksums (the in-app updater refuses to install anything without them)
+        run: |
+          (cd out && sha256sum *.exe *.tar.gz) > SHA256SUMS.txt
+          sha256sum RoninFlow-${{ needs.build.outputs.version }}.zip RoninFlow-${{ needs.build.outputs.version }}-source.tar.gz >> SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - name: Release notes from CHANGELOG.md
         run: |
           awk -v v="## ${{ needs.build.outputs.version }}" '$0==v{f=1;next} /^## /{f=0} f' src/CHANGELOG.md > notes.md
@@ -196,4 +197,5 @@ jobs:
             out/*.exe
             out/*.tar.gz
             RoninFlow-${{ needs.build.outputs.version }}.zip
+            RoninFlow-${{ needs.build.outputs.version }}-source.tar.gz
             SHA256SUMS.txt

@@ -2,6 +2,10 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## Unreleased
+
+- **Update from inside the app, from a source folder too:** a copy that runs from the source code (not a git checkout) now updates itself with **Update now**. It downloads the release's new source package, checks it against the release's checksums, backs up your journal, replaces the app files (keeping each old file in `.update-backup`), installs packages if the list changed, rebuilds and restarts. On Windows the restart goes through the "Trade Journal" startup task; started by hand, it asks you to restart. Your `data` folder, logs and packages are never touched, and if anything fails every file is put back as it was. Each release now includes this source package.
+
 ## 2.6.3
 
 - **Win rate leaves breakevens out:** win rate is now wins ÷ (wins + losses). A breakeven trade, including anything inside your Breakeven range, counts as neither, so it no longer pulls your win rate down. For example, 19 wins, 4 losses and 17 breakevens is 83%, not 48%. This applies everywhere a win rate shows: the dashboard, journal, calendar, diary, reviews, strategies, mood charts and the coach.
