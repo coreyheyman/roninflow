@@ -2,7 +2,7 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
-## Unreleased
+## 2.6.2
 
 **Fixes**
 - **Open trades:** a trade that hasn't closed yet (no exit time) no longer breaks the Trading Journal page, editing that trade, sorting by exit time, the day's P&L curve in the diary, or duplicate checks on import. Its exit shows as "Open".
@@ -12,6 +12,8 @@ Each release's notes on GitHub come from its section here (`## x.y.z`, newest fi
 - **First load:** the app's files are sent compressed: about 0.5 MB instead of 1.9 MB, so the journal opens much faster on a phone or over Tailscale. The home-server copy does the same.
 - **Daily Diary:** shows your newest days first and adds more as you scroll, so a journal with years of trades opens in about a second instead of several.
 - **Quieter console:** pages no longer log a refused request on every load when checking whether they're on the home server's copy.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall.
 
 ## 2.6.1
 
