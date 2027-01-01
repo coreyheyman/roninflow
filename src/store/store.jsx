@@ -13,6 +13,7 @@ import { setLanguage } from '../lib/i18n';
 import { applyAtasBatch, groupAtasTrades } from '../lib/atasSync';
 import { applyTheme, findTheme } from '../lib/themes';
 import { applyConnectBatch } from '../lib/connectSync';
+import { applyCommissions } from '../lib/commissions';
 import { IS_DEMO } from '../lib/demoMode';
 import { IS_VIEWER, SNAPSHOT, VIEW_PREFS, shareStateUrl, notifyViewOnly } from '../lib/shareMode';
 import { freshShowcase, freshenDemo, stampDemo } from '../data/showcase';
@@ -302,6 +303,13 @@ export function StoreProvider({ children }) {
     window.addEventListener('focus', onVis);
     return () => { clearInterval(id); offSync(); document.removeEventListener('visibilitychange', onVis); window.removeEventListener('focus', onVis); };
   }, [pull]);
+
+  // commissions for closed trades that came without one, from each account's setting (lib/commissions.js); once the
+  // journal has loaded, so the server's copy is the one it works on
+  useEffect(() => {
+    if (IS_VIEWER || storage.mode === 'checking') return;
+    setState((s) => applyCommissions(s));
+  }, [state.trades, state.accounts, storage.mode]);
 
   useEffect(() => {
     if (window.__themePreview) return; // the theme editor is showing an unsaved draft

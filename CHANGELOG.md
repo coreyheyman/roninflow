@@ -2,6 +2,16 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## 2.6.6
+
+- **Commissions per account:** Accounts → Edit → Commissions, for trades that come in without one (Tradovate's Performance report, platforms that don't send fees).
+  - **Detect automatically** (the default): learns each market's rate from the account's own trades that came with a commission, or from your other accounts at the same prop firm.
+  - **Set manually:** one rate per contract per side, plus your own rate for any market you choose (add or remove markets).
+  - **Off:** trades without a commission are left as they are.
+  A commission your platform or file recorded is never changed. Filled-in commissions show where they came from on the trade, and changing or turning off the setting updates or removes them, including on trades already in the journal.
+
+**Updating:** **Update now** in the app, or restart RoninFlow after updating by hand.
+
 ## 2.6.5
 
 - **Importing files works again:** since 2.6.0, choosing a file to import blanked the page for every platform, so no trades came in. Fixed.
