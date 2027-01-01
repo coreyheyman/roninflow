@@ -194,7 +194,7 @@ function Composer({ onSend, busy, ctx, setCtx, compact = false, draft = null, co
       {image && (
         <div style={{ position: 'relative', display: 'inline-block', marginBottom: 8 }}>
           <img src={image} alt="" style={{ height: 60, borderRadius: 'var(--r)', border: '1px solid var(--border-2)' }} />
-          <button className="close-x" style={{ position: 'absolute', top: -6, right: -6 }} onClick={() => setImage(null)}><X size={11} /></button>
+          <button className="close-x" style={{ position: 'absolute', top: -6, insetInlineEnd: -6 }} onClick={() => setImage(null)}><X size={11} /></button>
         </div>
       )}
       {noVision && <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>No AI provider is set up, so the coach can't look at the image. Choose OpenAI, Gemini or Claude in Customization Settings.</div>}
@@ -350,7 +350,7 @@ export default function Coach({ sub }) {
                       <Lightbulb size={20} className="accent" />
                       <span>{t}</span>
                     </button>
-                    <button className="muted" title="Remove template" style={{ position: 'absolute', top: 10, right: 10 }} onClick={() => setTemplates((l) => l.filter((x) => x !== t))}><X size={13} /></button>
+                    <button className="muted" title="Remove template" style={{ position: 'absolute', top: 10, insetInlineEnd: 10 }} onClick={() => setTemplates((l) => l.filter((x) => x !== t))}><X size={13} /></button>
                   </div>
                 ))}
               </div>

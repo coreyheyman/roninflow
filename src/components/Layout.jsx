@@ -281,13 +281,13 @@ export default function Layout({ route, crumbs, children }) {
           {!(IS_RFX && RFX_SURFACE === 'journal') && (
             <>
               <button className="icon-btn" onClick={() => setSetting('sidebarCollapsed', (v) => !v)} title="Toggle Sidebar">
-                <PanelLeft size={18} />
+                <PanelLeft className="rtl-mirror" size={18} />
               </button>
               <div className="sep-v" style={{ margin: '18px 4px' }} />
               <div className="crumbs">
                 {crumbs.map((c, i) => (
                   <span key={i} className="row gap8">
-                    {i > 0 && <ChevronRight size={14} className="muted" />}
+                    {i > 0 && <ChevronRight size={14} className="muted rtl-mirror" />}
                     {c.href ? <a href={c.href} className="dim">{c.label}</a> : <span className={i < crumbs.length - 1 ? 'dim' : ''}>{c.label}</span>}
                   </span>
                 ))}

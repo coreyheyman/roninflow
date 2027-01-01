@@ -113,7 +113,7 @@ export function PnlChart({ data, mode = 'area', height = 300, smooth = false, co
   }, [hx, hy, width, height, hover]);
 
   return (
-    <div ref={ref} style={{ position: 'relative', width: '100%', height: H }}>
+    <div dir="ltr" ref={ref} style={{ position: 'relative', width: '100%', height: H }}>
       {w > 0 && (
         <svg width={width} height={H} onMouseMove={compact ? undefined : onMove} onMouseLeave={() => setHover(null)} onClick={onPick && !compact ? () => { if (hover !== null && data[hover]) onPick(data[hover], hover); } : undefined} style={{ display: 'block', overflow: 'visible', cursor: onPick && hover !== null ? 'pointer' : undefined }}>
           <defs>
@@ -272,11 +272,11 @@ export function HBars({ rows, fmt, mid, oneSided = false }) {
         <div key={r.label} className="row gap12" style={{ fontSize: 13 }}>
           <div style={{ width: 86 }} className="muted truncate" title={r.label}>{r.label}</div>
           {oneSided ? (
-            <div className="grow" style={{ position: 'relative', height: 18 }}>
+            <div className="grow" dir="ltr" style={{ position: 'relative', height: 18 }}>
               <div style={{ width: `${(Math.abs(r.value) / max) * 100}%`, height: '100%', background: tone(r.value) === 'pos' ? 'var(--pos-strong)' : 'var(--neg)', opacity: tone(r.value) === 'pos' ? 1 : 0.85, borderRadius: 2 }} />
             </div>
           ) : (
-            <div className="grow" style={{ position: 'relative', height: 18, display: 'flex' }}>
+            <div className="grow" dir="ltr" style={{ position: 'relative', height: 18, display: 'flex' }}>
               <div style={{ width: '50%', display: 'flex', justifyContent: 'flex-end' }}>
                 {r.value < 0 && <div style={{ width: `${(Math.abs(r.value) / max) * 100}%`, background: 'var(--neg)', opacity: 0.85, borderRadius: 2 }} />}
               </div>
@@ -286,7 +286,7 @@ export function HBars({ rows, fmt, mid, oneSided = false }) {
               </div>
             </div>
           )}
-          <div style={{ width: 92, textAlign: 'right' }} className={`${mid === null ? '' : tone(r.value)} ${money && state.settings.privacy ? 'hidden-val' : ''}`}>{money ? fmtMoney(r.value, { sign: true }) : fmt(r.value)}</div>
+          <div dir="ltr" style={{ width: 92, textAlign: 'right' }} className={`${mid === null ? '' : tone(r.value)} ${money && state.settings.privacy ? 'hidden-val' : ''}`}>{money ? fmtMoney(r.value, { sign: true }) : fmt(r.value)}</div>
           {r.extra !== undefined && <div style={{ width: 70, textAlign: 'right' }} className="muted">{r.extra}</div>}
         </div>
       ))}
@@ -300,7 +300,7 @@ export function MarkerScale({ value, min = 0, max = 1, marks = [] }) {
   const base = pct(Math.max(min, 0)), at = pct(value || 0);
   const lo = Math.min(base, at), hi = Math.max(base, at);
   return (
-    <div className="mscale">
+    <div className="mscale" dir="ltr">
       <div className="mscale-track">
         {min < 0 && <span className="mscale-zero" style={{ left: `${base}%` }} />}
         <span className="mscale-fill" style={{ left: `${lo}%`, width: `${hi - lo}%`, background: value < 0 ? 'var(--neg)' : undefined }} />

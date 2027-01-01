@@ -1,7 +1,7 @@
 import { StatLabel } from './StatInfo';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, ChevronDown, CalendarDays, Check, TrendingUp, TrendingDown, Wallet } from 'lucide-react';
+import { X, ChevronDown, ChevronLeft, ChevronRight, CalendarDays, Check, TrendingUp, TrendingDown, Wallet } from 'lucide-react';
 import { useStore } from '../store/store';
 import { IS_RFX } from '../lib/rfxHost';
 import { fmtMoney, fmtDate, datePresets, MONTHS_LONG, keyOf, pad } from '../lib/stats';
@@ -10,18 +10,18 @@ import { fmtMoney, fmtDate, datePresets, MONTHS_LONG, keyOf, pad } from '../lib/
 export function Money({ v, prefix = '$', sign = false, colored = false, className = '', dp = 2 }) {
   const { state } = useStore();
   const cls = `${colored ? (v > 0 ? 'pos' : v < 0 ? 'neg' : '') : ''} ${state.settings.privacy ? 'hidden-val' : ''} ${className}`;
-  return <span className={cls}>{fmtMoney(v, { prefix, sign, dp })}</span>;
+  return <span dir="ltr" className={cls}>{fmtMoney(v, { prefix, sign, dp })}</span>;
 }
 export function Private({ children, className = '' }) {
   const { state } = useStore();
-  return <span className={`${state.settings.privacy ? 'hidden-val' : ''} ${className}`}>{children}</span>;
+  return <span dir="ltr" className={`${state.settings.privacy ? 'hidden-val' : ''} ${className}`}>{children}</span>;
 }
 
 export function TrendBadge({ value, label, soft = false, suffix = '%' }) {
   const up = value >= 0;
   const Icon = up ? TrendingUp : TrendingDown;
   return (
-    <span className={`badge ${up ? 'pos' : 'neg'}${soft ? '-soft' : ''}`}>
+    <span dir="ltr" className={`badge ${up ? 'pos' : 'neg'}${soft ? '-soft' : ''}`}>
       <Icon size={13} strokeWidth={2.2} />
       {label ?? `${up ? '+' : ''}${Math.abs(value) >= 1000 ? value.toFixed(1) : value.toFixed(1)}${suffix}`}
     </span>
@@ -132,7 +132,9 @@ export function Popover({ trigger, children, align = 'left', width, className = 
       const vh = window.innerHeight;
       const measuredW = popRef.current?.offsetWidth || 0;
       const desiredW = width ? Math.min(width, vw - 16) : Math.min(measuredW || 260, vw - 16);
-      const left = Math.max(8, Math.min(vw - desiredW - 8, align === 'right' ? r.right - desiredW : r.left));
+      const rtl = getComputedStyle(ref.current).direction === 'rtl';
+      const alignRight = rtl ? align === 'left' : align === 'right';
+      const left = Math.max(8, Math.min(vw - desiredW - 8, alignRight ? r.right - desiredW : r.left));
       const below = Math.max(120, vh - r.bottom - 14);
       const above = Math.max(120, r.top - 14);
       const need = popRef.current?.scrollHeight || 260;
@@ -172,7 +174,7 @@ export function Popover({ trigger, children, align = 'left', width, className = 
     <div ref={ref} style={{ position: 'relative', display: block ? 'flex' : 'inline-flex', width: block ? '100%' : undefined }} className={className}>
       {trigger({ open, toggle: () => setOpen((o) => !o) })}
       {open && !usePortal && (
-        <div ref={(n) => { inRef.current = n; popRef.current = n; }} className="pop" style={{ [up ? 'bottom' : 'top']: 'calc(100% + 6px)', [align]: 0, width, overflowY: 'auto' }}>{body}</div>
+        <div ref={(n) => { inRef.current = n; popRef.current = n; }} className="pop" style={{ [up ? 'bottom' : 'top']: 'calc(100% + 6px)', [align === 'right' ? 'insetInlineEnd' : 'insetInlineStart']: 0, width, overflowY: 'auto' }}>{body}</div>
       )}
       {open && usePortal && pos && portalTarget && createPortal(
         <div ref={popRef} className="pop pop-fixed" style={{ position: 'fixed', ...pos, overflowY: 'auto' }}>{body}</div>,
@@ -271,16 +273,16 @@ export function DateRange({ value, onChange }) {
     >
       {(close) => (
         <div className="row" style={{ alignItems: 'stretch' }}>
-          <div className="col" style={{ width: 150, borderRight: '1px solid var(--border)', paddingRight: 6 }}>
+          <div className="col" style={{ width: 150, borderInlineEnd: '1px solid var(--border)', paddingInlineEnd: 6 }}>
             {presets.map((p) => (
               <button key={p.label} className="pop-item" onClick={() => { onChange({ from: p.from, to: p.to, preset: p.label }); close(); }}>{p.label}</button>
             ))}
           </div>
           <div style={{ padding: '6px 10px', flex: 1 }}>
             <div className="row between" style={{ marginBottom: 8 }}>
-              <button className="icon-btn" onClick={() => setAnchor(new Date(y, m - 1, 1))}>‹</button>
+              <button className="icon-btn" onClick={() => setAnchor(new Date(y, m - 1, 1))} aria-label="Previous"><ChevronLeft className="rtl-mirror" size={15} /></button>
               <b style={{ fontWeight: 500 }}>{MONTHS_LONG[m]} {y}</b>
-              <button className="icon-btn" onClick={() => setAnchor(new Date(y, m + 1, 1))}>›</button>
+              <button className="icon-btn" onClick={() => setAnchor(new Date(y, m + 1, 1))} aria-label="Next"><ChevronRight className="rtl-mirror" size={15} /></button>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 2, fontSize: 12, textAlign: 'center' }}>
               {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((d) => <div key={d} className="muted" style={{ padding: 4 }}>{d}</div>)}

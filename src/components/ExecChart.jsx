@@ -416,7 +416,7 @@ export default function ExecChart({ date: dateProp, trades: tradesProp, onOpenTr
           <button className="icon-btn ec-studio-btn" title="Full-screen chart: drawing tools, indicators and replay" onClick={() => setStudioOpen(true)}><Expand size={15} /></button>
         </div>
       </div>
-      <div className="ec-stage">
+      <div className="ec-stage" dir="ltr">
         <div className="ec-legend"><span className="ec-sym">{sym}</span><span ref={legend} /></div>
         <div ref={box} className="ec-canvas" />
         <div ref={tipRef} className="ec-tip" />
@@ -435,7 +435,7 @@ export default function ExecChart({ date: dateProp, trades: tradesProp, onOpenTr
       <div className="ec-foot">
         <span className="row gap6"><i className="ec-dot" style={{ background: legendColors.buy }} /> Buy</span>
         <span className="row gap6"><i className="ec-dot" style={{ background: legendColors.sell }} /> Sell</span>
-        {!focus && <span className="muted">{symTrades.length} trade{symTrades.length === 1 ? '' : 's'} · {wins} won · <span className={net >= 0 ? 'pos' : 'neg'}>{state.settings.privacy ? '•••' : fmtMoney(net, { sign: true })}</span></span>}
+        {!focus && <span className="muted">{symTrades.length} trade{symTrades.length === 1 ? '' : 's'} · {wins} won · <span dir="ltr" className={net >= 0 ? 'pos' : 'neg'}>{state.settings.privacy ? '•••' : fmtMoney(net, { sign: true })}</span></span>}
         <span className="grow" />
         {rec.status === 'ok' && rec.source && (
           <span className="muted2" title={/Yahoo|Databento/.test(rec.source) ? 'Continuous front-month contract; prices can differ slightly from your contract around rollovers.' : rec.source}>

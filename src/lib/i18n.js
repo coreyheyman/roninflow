@@ -239,6 +239,7 @@ export function setLanguage(code, numberStyle = 'lang') {
   lang = next; numbers = numberStyle;
   localize = makeLocalizer(lang, numbers);
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
+  document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   if (!observer && typeof MutationObserver !== 'undefined') {
     observer = new MutationObserver((muts) => {
       if (lang === 'en' && !localize) return;

@@ -626,7 +626,7 @@ function Monthly({ period, trades }) {
                 <span className="grow row gap8 wrap" style={{ minWidth: 0 }}>{p.label}<BlockerChips trades={wt} /></span>
                 {wt.length > 0 && <b className={tone.money(net)} style={{ fontWeight: 500 }}><Private>{money0(net)}</Private></b>}
                 <StatusBadge status={st} small />
-                <ArrowRight size={14} className="muted" />
+                <ArrowRight size={14} className="muted rtl-mirror" />
               </RevLink>
             );
           })}
@@ -769,7 +769,7 @@ function PeriodStrategies({ period, trades }) {
       {open && (
         <GroupStatsModal
           title={open.name} badge={open.category} trades={open.trades} sub={`${period.label} · ${nTrades(open.trades.length)}`}
-          action={open.id && <button className="btn" onClick={() => { setOpen(null); navigate(`strategy/${open.id}`); }}>Open strategy <ArrowRight size={14} /></button>}
+          action={open.id && <button className="btn" onClick={() => { setOpen(null); navigate(`strategy/${open.id}`); }}>Open strategy <ArrowRight className="rtl-mirror" size={14} /></button>}
           onClose={() => setOpen(null)}
         />
       )}
@@ -936,9 +936,9 @@ function ReviewModal({ period, onPeriod, onClose }) {
             <button className="btn sm" onClick={() => { onClose(); navigate(`review/${period.type}/${period.id}`); }} title="Open this review as a page"><Maximize2 size={14} /> <span className="hide-sm">Open page</span></button>
             <div className="sep-v hide-sm" style={{ height: 22 }} />
             <span className="muted hide-sm" style={{ fontSize: 13 }}>{type.label} review</span>
-            <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => onPeriod(shiftPeriod(period, -1))} title={`Previous ${type.noun}`}><ChevronLeft size={15} /></button>
+            <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => onPeriod(shiftPeriod(period, -1))} title={`Previous ${type.noun}`}><ChevronLeft className="rtl-mirror" size={15} /></button>
             <div className="rv-period" style={{ minWidth: 0 }}>{period.label}</div>
-            <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => onPeriod(shiftPeriod(period, 1))} title={`Next ${type.noun}`}><ChevronRight size={15} /></button>
+            <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => onPeriod(shiftPeriod(period, 1))} title={`Next ${type.noun}`}><ChevronRight className="rtl-mirror" size={15} /></button>
             <span className="hide-sm"><StatusBadge status={status} /></span>
             <div className="grow" />
             {all.some((t) => inPeriod(t, period)) && <WrappedButton key={`${period.type}:${period.id}`} period={period} />}
@@ -988,9 +988,9 @@ export default function Review({ type = 'weekly', id }) {
       <div className="toolbar">
         <AccountPicker />
         <div className="row gap8">
-          <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => go(shiftPeriod(period, -1))} title="Previous"><ChevronLeft size={15} /></button>
+          <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => go(shiftPeriod(period, -1))} title="Previous"><ChevronLeft className="rtl-mirror" size={15} /></button>
           <div className="rv-period">{period.label}</div>
-          <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => go(shiftPeriod(period, 1))} title="Next"><ChevronRight size={15} /></button>
+          <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => go(shiftPeriod(period, 1))} title="Next"><ChevronRight className="rtl-mirror" size={15} /></button>
           {!isCurrent && <button className="btn xs" onClick={() => go(current)}>This {REVIEW_TYPES.find((t) => t.id === kind).noun}</button>}
         </div>
         <StatusBadge status={status} />

@@ -2,6 +2,10 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
+## 2.6.7
+
+- Choose Arabic (العربية) in the language menu for a right-to-left layout. Charts, symbols and prices keep their left-to-right order.
+
 ## 2.6.6
 
 - **Commissions per account:** Accounts → Edit → Commissions, for trades that come in without one (Tradovate's Performance report, platforms that don't send fees).

@@ -37,9 +37,9 @@ export function PnlCalendar({ days, onDay, initial, compact = false }) {
   return (
     <div className="cal-box">
       <div className="row gap16 cal-top" style={{ marginBottom: 20 }}>
-        <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => setAnchor(new Date(y, m - 1, 1))}><ChevronLeft size={15} /></button>
+        <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => setAnchor(new Date(y, m - 1, 1))}><ChevronLeft className="rtl-mirror" size={15} /></button>
         <div style={{ fontSize: 18, fontWeight: 500, minWidth: 150, textAlign: 'center' }}>{MONTHS_LONG[m]} {y}</div>
-        <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => setAnchor(new Date(y, m + 1, 1))}><ChevronRight size={15} /></button>
+        <button className="btn sm" style={{ width: 32, padding: 0 }} onClick={() => setAnchor(new Date(y, m + 1, 1))}><ChevronRight className="rtl-mirror" size={15} /></button>
         <button className="btn xs" onClick={() => setAnchor(new Date())}>Today</button>
         <div className="grow" />
         {monthDays.length > 0 && (
@@ -91,7 +91,7 @@ export function PnlCalendar({ days, onDay, initial, compact = false }) {
                 );
               })}
               <div className={`cal-wk wk-link ${wd.length ? dayOutcome(wNet) : ''}`} title="Open this week’s review" onClick={() => openReview(periodOf('weekly', wk[1]))}>
-                <div className="row between">W{wi + 1} {wd.length > 0 && !compact && <Chev size={13} className="muted" />}</div>
+                <div className="row between">W{wi + 1} {wd.length > 0 && !compact && <Chev size={13} className="muted rtl-mirror" />}</div>
                 {wd.length > 0 && (
                   <>
                     <div className={`wk-pnl ${wNet >= 0 ? 'pos' : 'neg'}`} style={{ fontSize: 16, fontWeight: 500, marginTop: 'auto', marginBottom: 6, filter: priv ? 'blur(6px)' : undefined }}>

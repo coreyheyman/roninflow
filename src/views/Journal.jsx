@@ -204,9 +204,9 @@ export default function Journal({ sub }) {
               {[10, 25, 50, 100].map((n) => <option key={n}>{n}</option>)}
             </select>
             <span>{trades.length ? pg * perPage + 1 : 0} to {Math.min(trades.length, (pg + 1) * perPage)} of {trades.length}</span>
-            <button className="icon-btn" disabled={pg === 0} onClick={() => setPage(pg - 1)}><ChevronLeft size={16} /></button>
+            <button className="icon-btn" disabled={pg === 0} onClick={() => setPage(pg - 1)}><ChevronLeft className="rtl-mirror" size={16} /></button>
             <span>Page {pg + 1} of {pages}</span>
-            <button className="icon-btn" disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)}><ChevronRight size={16} /></button>
+            <button className="icon-btn" disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)}><ChevronRight className="rtl-mirror" size={16} /></button>
           </div>
         </div>
       )}
