@@ -71,7 +71,7 @@ export const MODES = {
     fields: [
       { id: 'account', label: 'Account', names: ['account', 'accountname', 'portfolio', 'счет', 'konto'] },
       { id: 'instrument', label: 'Instrument', req: true, names: ['instrument', 'symbol', 'security', 'contract', 'ticker', 'инструмент'] },
-      { id: 'time', label: 'Time', req: true, names: ['time', 'datetime', 'date', 'executiontime', 'filltime', 'timestamp', 'filledtime', 'closingtime', 'updatetime', 'время'] },
+      { id: 'time', label: 'Time', req: true, names: ['time', 'datetime', 'executiontime', 'filltime', 'filledtime', 'timestamp', 'closingtime', 'updatetime', 'date', 'время'] }, // a column with the time of day before a date-only one (Tradovate has both)
       { id: 'side', label: 'Direction (Buy/Sell)', req: true, names: ['direction', 'side', 'buysell', 'action', 'bs', 'type', 'направление'] },
       { id: 'price', label: 'Price', req: true, names: ['price', 'fillprice', 'avgprice', 'execprice', 'avgfillprice', 'averagefillprice', 'filledprice', 'цена'] },
       { id: 'qty', label: 'Volume', req: true, names: ['volume', 'qty', 'quantity', 'size', 'filled', 'contracts', 'qtyfilled', 'filledqty', 'filledquantity', 'fillqty', 'объем'] },
@@ -104,11 +104,15 @@ export const MODES = {
 function autoMap(header, mode) {
   const h = header.map(norm);
   const map = {};
-  const used = new Set();
+  // Columns starting with "_" are a platform's internal copies (Tradovate's _timestamp is in UTC, its Timestamp in your
+  // time): they're only used when nothing else fits.
+  const used = new Set(header.map((c, i) => (String(c ?? '').trim().startsWith('_') ? i : -1)).filter((i) => i >= 0));
+  const internal = [...used];
   for (const f of MODES[mode].fields) {
     let idx = -1;
     for (const n of f.names) { idx = h.findIndex((x, i) => !used.has(i) && x === n); if (idx >= 0) break; }
     if (idx < 0) for (const n of f.names) { if (n.length < 5) continue; idx = h.findIndex((x, i) => !used.has(i) && x.includes(n)); if (idx >= 0) break; }
+    if (idx < 0) for (const n of f.names) { idx = internal.find((i) => !Object.values(map).includes(i) && h[i] === n) ?? -1; if (idx >= 0) break; }
     if (idx >= 0) { map[f.id] = idx; used.add(idx); }
   }
   return map;

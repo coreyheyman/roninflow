@@ -4,6 +4,8 @@ Each release's notes on GitHub come from its section here (`## x.y.z`, newest fi
 
 ## Unreleased
 
+- **Importing files works again:** since 2.6.0, choosing a file to import blanked the page for every platform, so no trades came in. Fixed.
+- **Tradovate Orders and Fills exports keep the time of day:** trades from these files were put at midnight. They now use the fill time, and the Fills export uses your local time rather than Tradovate's UTC copy of it.
 - **In-app updates restart reliably on Windows:** after updating a source folder, the journal now comes back up by itself. The helper that starts the "Trade Journal" task again used to stop along with the old server; it now runs on its own, and if the task doesn't start it runs the journal's launcher directly.
 - **Quicker in-app updates from a source folder:** packages are only reinstalled when the package list itself changes, not on every new version number.
 
