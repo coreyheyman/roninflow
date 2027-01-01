@@ -4,6 +4,7 @@ Each release's notes on GitHub come from its section here (`## x.y.z`, newest fi
 
 ## Unreleased
 
+- **In-app updates restart reliably on Windows:** after updating a source folder, the journal now comes back up by itself. The helper that starts the "Trade Journal" task again used to stop along with the old server; it now runs on its own, and if the task doesn't start it runs the journal's launcher directly.
 - **Quicker in-app updates from a source folder:** packages are only reinstalled when the package list itself changes, not on every new version number.
 
 ## 2.6.4

@@ -127,20 +127,24 @@ test('source copy started by hand: installed, then waits for you to restart it',
   } finally { srv.close(); }
 });
 
-test('source copy on Windows with autostart: restarts through the "Trade Journal" task, touching no other process', async () => {
+test('source copy on Windows with autostart: restarts through the "Trade Journal" task, from a helper outside the task', async () => {
   const fx = fixture();
   put(fx.app, 'scripts/start-hidden.vbs', "' launcher");
-  const { srv, up, exits, ran } = await updater(fx, { platform: 'win32', env: {} });
+  const { srv, up, exits, calls } = await updater(fx, { platform: 'win32', env: {} });
   try {
     assert.equal(up.status().restartWith, 'task');
     await up.start(); await settle(up, exits);
     assert.equal(exits.length, 1);
-    assert.equal(ran.length, 1);
-    assert.equal(ran[0].file, 'powershell.exe');
-    const cmd = ran[0].args.join(' ');
-    assert.match(cmd, new RegExp(`Wait-Process -Id ${process.pid}`));
-    assert.match(cmd, /Start-ScheduledTask -TaskName 'Trade Journal'/);
-    assert.doesNotMatch(cmd, /Stop-Process/);
+    const call = calls.find((c) => c.startsWith('powershell.exe'));
+    assert.ok(call, 'asked PowerShell to arrange the restart');
+    const outer = Buffer.from(call.split(' ').at(-1), 'base64').toString('utf16le');
+    assert.match(outer, /Invoke-CimMethod -ClassName Win32_Process -MethodName Create/, 'helper is created through WMI, outside the task');
+    const inner = Buffer.from(outer.match(/-EncodedCommand (\S+?)'/)[1], 'base64').toString('utf16le');
+    assert.match(inner, new RegExp(`Wait-Process -Id ${process.pid}`));
+    assert.match(inner, /Start-ScheduledTask -TaskName 'Trade Journal'/);
+    assert.match(inner, /wscript\.exe/, 'falls back to the launcher');
+    assert.ok(inner.includes(path.join(fx.app, 'scripts', 'start-hidden.vbs')));
+    assert.doesNotMatch(inner, /Stop-Process/, 'no other process is touched');
   } finally { srv.close(); }
 });
 

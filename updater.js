@@ -92,6 +92,28 @@ export function overlay(fresh, root, backupDir) {
   return { changed, added, undo };
 }
 
+/** A PowerShell script as -EncodedCommand wants it (UTF-16LE, base64), so paths with spaces or quotes need no escaping. */
+export const ps = (script) => Buffer.from(script, 'utf16le').toString('base64');
+const psq = (t) => `'${String(t).replace(/'/g, "''")}'`;
+
+/**
+ * Windows, a source copy run by the "Trade Journal" task: what starts it again after an update. This server runs inside
+ * the task, and Windows ends every process of a task when it finishes, so a helper started normally would stop with it.
+ * The helper is created through WMI instead, outside the task: it waits for this server to stop and for the task to
+ * end, starts the task again, and if that didn't take, runs the task's launcher itself.
+ */
+export function restartScript(pid, vbs) {
+  const helper = [
+    `Wait-Process -Id ${Number(pid)} -Timeout 120 -ErrorAction SilentlyContinue`,
+    "for ($i = 0; $i -lt 30 -and (Get-ScheduledTask -TaskName 'Trade Journal' -ErrorAction SilentlyContinue).State -eq 'Running'; $i++) { Start-Sleep -Seconds 1 }",
+    "Start-ScheduledTask -TaskName 'Trade Journal' -ErrorAction SilentlyContinue",
+    'Start-Sleep -Seconds 8',
+    `if ((Get-ScheduledTask -TaskName 'Trade Journal' -ErrorAction SilentlyContinue).State -ne 'Running') { Start-Process -FilePath 'wscript.exe' -ArgumentList ('"' + ${psq(vbs)} + '"') -WindowStyle Hidden }`,
+  ].join('; ');
+  const cmd = `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${ps(helper)}`;
+  return `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${psq(cmd)} }; if ($r.ReturnValue -ne 0) { throw "WMI could not start the restart helper ($($r.ReturnValue))" }`;
+}
+
 /** The Windows installer and checksum file attached to a GitHub release (or nulls). */
 export function pickAssets(release, unixName = null) { // unixName: the exact package to use (macOS / Linux, or a source copy)
   const assets = Array.isArray(release?.assets) ? release.assets : [];
@@ -201,7 +223,10 @@ export function createUpdater(deps) {
           log('[update] restarting into the new version');
           // Windows: once this server has stopped, start the "Trade Journal" task again (only this server stops; no other
           // Node.js program on the PC is touched). launchd / systemd start it again by themselves.
-          if (restartWith === 'task') run('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', `Wait-Process -Id ${process.pid} -Timeout 60 -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; Start-ScheduledTask -TaskName 'Trade Journal'`]);
+          if (restartWith === 'task') {
+            try { await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', ps(restartScript(process.pid, path.join(root, 'scripts', 'start-hidden.vbs')))], { timeout: 30e3 }); }
+            catch (e) { log('[update] couldn’t arrange the restart:', e.message, '— start RoninFlow again by hand'); }
+          }
           setTimeout(exit, 800);
         } else if (type === 'unix') {
           await swapUnix(file, dir);
