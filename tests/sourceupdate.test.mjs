@@ -28,11 +28,12 @@ function fixture({ pkgChange = false } = {}) {
   put(app, 'src/main.jsx', '// old main');
   put(app, 'data/journal.json', '{"mine":true}');
   put(app, 'node_modules/x/index.js', 'installed');
+  put(app, 'node_modules/vite/package.json', '{}');
   put(app, 'notes-of-mine.txt', 'keep me');
   const pkg = fs.mkdtempSync(path.join(os.tmpdir(), 'rf-srcpkg-'));
   const r = path.join(pkg, 'roninflow');
   put(r, 'server.js', '// 1.2.0');
-  put(r, 'package.json', pkgChange ? '{"version":"1.2.0","dependencies":{"y":"1"}}' : '{"version":"1.1.0"}');
+  put(r, 'package.json', pkgChange ? '{"version":"1.2.0","dependencies":{"y":"1"}}' : '{"version":"1.2.0"}'); // a new version number alone installs nothing
   put(r, 'src/main.jsx', '// new main');
   put(r, 'src/lib/added.js', '// new file');
   put(r, 'data/journal.json', '{"from the package":true}'); // must never reach your data folder

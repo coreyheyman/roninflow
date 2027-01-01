@@ -43,6 +43,17 @@ export const sourceAsset = (version) => `RoninFlow-${version}-source.tar.gz`;
 export const KEEP = ['data', 'logs', 'node_modules', 'dist', '.git', '.update-backup', '.iq-sync'];
 const kept = (rel) => KEEP.includes(rel.split('/')[0]);
 
+/**
+ * The packages a copy needs, without its own version number: a new release always changes that, but packages only need
+ * installing when this changes.
+ */
+export function packageList(root) {
+  const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(root, f), 'utf8')); } catch { return null; } };
+  const pkg = read('package.json') || {}, lock = read('package-lock.json') || {};
+  const { '': _self, ...locked } = lock.packages || {};
+  return JSON.stringify([pkg.dependencies, pkg.devDependencies, pkg.optionalDependencies, locked]);
+}
+
 /** Every file under `dir`, as '/'-separated paths relative to it. */
 export function listFiles(dir, base = dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -226,10 +237,11 @@ export function createUpdater(deps) {
     const fresh = path.join(dir, 'roninflow');
     if (!['server.js', 'package.json', 'src/main.jsx'].every((f) => fs.existsSync(path.join(fresh, f)))) throw new Error('The update package is missing files.');
     const backupDir = path.join(root, '.update-backup', `${version}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+    const before = packageList(root);
     const ov = overlay(fresh, root, backupDir);
     log(`[update] ${ov.changed.length} files updated, ${ov.added.length} added (the old ones are in ${path.relative(root, backupDir)})`);
     try {
-      if ([...ov.changed, ...ov.added].some((f) => f === 'package.json' || f === 'package-lock.json')) {
+      if (packageList(root) !== before || !fs.existsSync(path.join(root, 'node_modules', 'vite'))) {
         st = { ...st, step: 'packages' };
         log('[update] installing packages');
         await npm(['install', '--no-audit', '--no-fund']);
