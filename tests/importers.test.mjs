@@ -65,3 +65,26 @@ test('TradingView order history with no commissions: a per-contract fee per side
   assert.equal(fmtPx(21345.25), '21,345.25');
   assert.equal(fmtPx(1.08455), '1.08455');
 });
+
+test('Tradovate Orders and Fills exports keep the time of day (not the date-only column, not the UTC _timestamp)', async () => {
+  const { detect, convert } = await import('../src/lib/importers.js');
+  const csv = (t) => t.trim().split('\n').map((l) => l.split(','));
+  const orders = csv(`orderId,Account,Order ID,B/S,Contract,Product,avgPrice,filledQty,Fill Time,Status,Timestamp,Date,Quantity,Type,Avg Fill Price
+9101,APEX1,9101, Buy,MNQH7,MNQ,21450.25,2,12/30/2026 09:31:05, Filled,12/30/2026 09:31:05,12/30/26,2,Market,21450.25
+9102,APEX1,9102, Sell,MNQH7,MNQ,21458.75,2,12/30/2026 09:34:40, Filled,12/30/2026 09:34:40,12/30/26,2,Limit,21458.75
+9103,APEX1,9103, Sell,MNQH7,MNQ,,,, Canceled,12/30/2026 09:31:06,12/30/26,2,Stop,`);
+  let d = detect([{ rows: orders }]);
+  let t = convert(orders, { ...d, feePerSide: 0 }).trades;
+  assert.equal(t.length, 1);
+  assert.equal(t[0].entry, '2026-12-30T09:31:05');
+  assert.equal(t[0].exit, '2026-12-30T09:34:40');
+  assert.equal(t[0].pnl, 34);
+  const fills = csv(`_id,_orderId,_timestamp,_tradeDate,_action,_qty,_price,Fill ID,Order ID,Timestamp,Date,Account,B/S,Contract,Product,Quantity,Price,commission
+1,9101,2026-12-30T17:31:05.123Z,2026-12-30,Buy,2,21450.25,1,9101,12/30/2026 09:31:05,12/30/26,APEX1,Buy,MNQH7,MNQ,2,21450.25,1.04
+2,9102,2026-12-30T17:34:40.456Z,2026-12-30,Sell,2,21458.75,2,9102,12/30/2026 09:34:40,12/30/26,APEX1,Sell,MNQH7,MNQ,2,21458.75,1.04`);
+  d = detect([{ rows: fills }]);
+  t = convert(fills, { ...d, feePerSide: 0 }).trades;
+  assert.equal(t.length, 1);
+  assert.equal(t[0].entry, '2026-12-30T09:31:05', 'the local Timestamp, not the UTC _timestamp');
+  assert.equal(t[0].fees, 2.08);
+});

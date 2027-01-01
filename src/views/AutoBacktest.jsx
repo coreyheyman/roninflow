@@ -10,6 +10,7 @@ import TickReplay from '../components/TickReplay';
 import { createPortal } from 'react-dom';
 import { Plus, ArrowLeft, Play, Trash, Download, Square, Lock, Unlock, Copy, AlertTriangle, CheckCircle2, Info, Code2, ListChecks, X, FileDown } from 'lucide-react';
 import { useStore, navigate } from '../store/store';
+import { usePlatform } from '../components/AtasSync';
 import { Seg, Modal, ModalHead, Money, Confirm, useToast } from '../components/ui';
 import { PnlChart } from '../components/Charts';
 import { fmtMoney, uid, keyOf, pfText, summarize } from '../lib/stats';
@@ -349,6 +350,7 @@ export function AutoEditor({ id }) {
 }
 
 function DataPanel({ s, patch, hist, from, to, splitDay }) {
+  const mine = usePlatform();
   const { h, err } = hist;
   const job = h?.job;
   const cov = h?.coverage;
@@ -391,7 +393,7 @@ function DataPanel({ s, patch, hist, from, to, splitDay }) {
             : job?.reason !== 'demo' && <button className="btn sm" onClick={hist.start}><Download size={13} /> {cov?.days ? 'Download more history' : 'Download history'}</button>}
         </div>
         {err && <div className="neg" style={{ fontSize: 12.5 }}>{err}</div>}
-        {!running && <div className="muted" style={{ fontSize: 12 }}>NinjaTrader, Quantower, cTrader, MetaTrader and Sierra Chart add-ons fetch a week at a time, newest first, using the contract that was front month then. ATAS sends the history of your 1-minute charts instead. Either way, prices are back-adjusted at contract rolls (no fake jumps).</div>}
+        {!running && <div className="muted" style={{ fontSize: 12 }}>{mine.isAtas ? 'ATAS sends the history of your 1-minute charts.' : `${mine.Name} sends a week at a time, newest first, using the contract that was front month then.`} Prices are back-adjusted at contract rolls (no fake jumps).</div>}
         <div className="form-grid" style={{ marginTop: 4 }}>
           <div className="field"><label className="label">Test from</label><input className="input" type="date" disabled={!!s.oos} value={from} min={cov?.first || undefined} max={to || yesterday()} onChange={(e) => patch({ from: e.target.value })} /></div>
           <div className="field"><label className="label">to</label><input className="input" type="date" disabled={!!s.oos} value={to} min={from || undefined} max={cov?.last || yesterday()} onChange={(e) => patch({ to: e.target.value })} /></div>

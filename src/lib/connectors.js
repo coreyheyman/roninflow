@@ -29,7 +29,7 @@ export const CONNECTORS = [
     ],
     notes: [
       'Journal on another computer (home server)? Indicators → RoninFlow Suite → Journal Sync: set the RoninFlow address and the token under Webhook / API.',
-      'Accounts are named as your broker names them (the R: / I: prefixes RoninFlowX uses are dropped), so trades from the same accounts in ATAS land on the same journal accounts.',
+      'Accounts are named as your broker names them (the R: / I: prefixes RoninFlowX uses are dropped), so trades from the same accounts on another platform land on the same journal accounts.',
     ] },
   { id: 'ninjatrader', name: 'NinjaTrader 8', group: 'live', status: 'ready', blurb: 'NinjaScript add-on: live executions and balances from any NinjaTrader connection.',
     setup: [

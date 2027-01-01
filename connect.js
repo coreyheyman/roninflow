@@ -13,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fillsToTrades, fillGaps, rootSymbol, POINT_VALUES } from './src/lib/pairing.js';
+import { fillsToTrades, fillGaps, missingFillAt, rootSymbol, POINT_VALUES } from './src/lib/pairing.js';
 import { API_DEFS as BASE_DEFS, createDropWatcher, newDeviceId } from './connect-apis.js';
 import { MARKET_DEFS } from './connect-markets.js';
 
@@ -139,6 +139,33 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
     }
     return done;
   }
+  /**
+   * The broker showed nothing held while the fills say otherwise: one never arrived, and every trade after it is
+   * paired the wrong way round. Pairing starts afresh from there, and the trade that lost its fill is left out.
+   */
+  function matchFlat(source, account, contract) {
+    const key = `${source}|${account}|${contract}`, rows = db.held?.[key], set = db.openings?.[key];
+    if (!rows?.length || set?.hands || set?.fine?.length) return false;
+    const list = Object.values(db.fills).filter((f) => f.group === key);
+    if (!list.length) return false;
+    const LONG = 120000, ms = (t) => Date.parse(t), times = list.map((f) => ms(f.time));
+    // Flat for a while, and no fill just before that reading which the broker's list may not have shown yet.
+    const row = rows.filter((r) => !r.qty && ms(r.to) - ms(r.from) >= LONG && !times.some((t) => t > ms(r.to) - LONG && t <= ms(r.to))).at(-1);
+    if (!row) return false;
+    const before = plain(list.filter((f) => ms(f.time) <= ms(row.to)), account, contract);
+    if (!before.length) return false;
+    const left = (l) => fillsToTrades(before, { openings: { [`${account}|${contract}`]: l } }).open.length > 0;
+    const all = set?.list || [], hand = all.filter((o) => !(o.flat && o.auto));
+    let next = all;
+    if (hand.length < all.length && !left(hand)) next = hand; // the missing fill came in after all
+    else if (left(all)) {
+      const time = missingFillAt(before, all);
+      if (time) next = [...all, { flat: true, auto: true, time }];
+    }
+    if (next === all) return false;
+    (db.openings ||= {})[key] = { fine: [], ...(set || {}), list: next };
+    return true;
+  }
   /** Keeps what the broker says is held, as it changes. `accounts`: the ones that were in sync, so nothing held means flat. */
   function noteHeld(source, accounts, positions) {
     const at = new Date().toISOString(), held = db.held ||= {}, now = new Map();
@@ -155,6 +182,10 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
       if (last && same(last.qty, p.qty) && (!p.qty || same(last.price, p.price))) { last.to = at; continue; }
       rows.push({ qty: p.qty, price: p.price, from: at, to: at });
       if (rows.length > 60) rows.shift();
+    }
+    for (const key of now.keys()) {
+      const [src, account, ...rest] = key.split('|'), contract = rest.join('|');
+      if (matchFlat(src, account, contract)) repair(src, account, contract);
     }
   }
   /** Your answer for one of those: what was open before, "that's right as it is", or undo your answer. */
@@ -247,7 +278,7 @@ export function createConnectHandler(dataDir, { log = () => {}, vault } = {}) {
       result.fills++;
     });
     let open = 0;
-    for (const g of groups) { const [a, c] = g.split('\u0000'); matchHeld(source, a, c); open += repair(source, a, c); }
+    for (const g of groups) { const [a, c] = g.split('\u0000'); matchHeld(source, a, c); matchFlat(source, a, c); open += repair(source, a, c); }
     result.openPositions = open;
 
     for (const [i, t] of (body.trades || []).entries()) {

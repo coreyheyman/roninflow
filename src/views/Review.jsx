@@ -39,7 +39,7 @@ function RevLink({ p, className, children, style }) {
   );
 }
 import {
-  uid, periodMetrics, summarize, groupByDay, keyOf, fmtMoney, fmtDate, fmtTime12, pfText, ratioText, MONTHS, MONTHS_LONG, WEEKDAYS, toDate, startOfCalWeek, fmtCompact, equityCurve, startOfWeek, fmtShortDate,
+  uid, periodMetrics, summarize, groupByDay, keyOf, fmtMoney, fmtDate, fmtTime12, pfText, ratioText, MONTHS, MONTHS_LONG, WEEKDAYS, toDate, startOfCalWeek, fmtCompact, equityCurve, startOfWeek, fmtShortDate, winPct
 } from '../lib/stats';
 import {
   REVIEW_TYPES, REVIEW_PROMPTS, reviewPrompts, commitmentField, periodFromId, periodOf, shiftPeriod, reviewKey, reviewHref, reviewStatus, inPeriod, dueReviews, withReviewNotifications,
@@ -167,7 +167,7 @@ function Headline({ m }) {
 function useDayMap(trades) {
   return useMemo(() => Object.fromEntries(groupByDay(trades).map((d) => [d.date, d])), [trades]);
 }
-const wr = (d) => (d.count ? Math.round((d.wins / d.count) * 100) : 0);
+const wr = (d) => Math.round(winPct(d.wins, d.losses));
 
 /** Month grid. variant: full (P&L + trades + win rate, week column) | mini (compact P&L) | heat (colour only). */
 function MonthCal({ year, month, dayMap, variant = 'full', onDay: onDayProp }) {
@@ -461,7 +461,7 @@ function WeekDays({ period, dayMap }) {
     if (weekday || mode === 'show' || (mode === 'auto' && dayMap[k])) days.push({ d, k, day: dayMap[k] });
   }
   const list = all.filter(Boolean); // the week's totals include weekend trades even when their tiles are hidden
-  const net = list.reduce((s, d) => s + d.net, 0), n = list.reduce((s, d) => s + d.count, 0), w = list.reduce((s, d) => s + d.wins, 0);
+  const net = list.reduce((s, d) => s + d.net, 0), n = list.reduce((s, d) => s + d.count, 0), w = list.reduce((s, d) => s + d.wins, 0), l = list.reduce((s, d) => s + d.losses, 0);
   const today = keyOf(new Date());
   return (
     <div className="rv-week" style={{ '--n': days.length + 1 }}>
@@ -477,7 +477,7 @@ function WeekDays({ period, dayMap }) {
       <div className={`rv-wday total ${list.length ? (net >= 0 ? 'win' : 'loss') : ''}`}>
         <div className="rv-wday-h"><span>Week</span></div>
         <div className={`rv-wday-v ${list.length ? (net >= 0 ? 'pos' : 'neg') : 'muted2'}`} style={list.length ? { '--len': fmtMoney(net, { sign: true, dp: 0 }).length } : undefined}>{list.length ? <span className={priv ? 'hidden-val' : ''}>{fmtMoney(net, { sign: true, dp: 0 })}</span> : '—'}</div>
-        <div className="rv-wday-f">{list.length ? <><span>{days.length > 5 ? `${n}t` : nTrades(n)}</span><span>{days.length > 5 ? '' : 'WR '}{Math.round((w / n) * 100)}%</span></> : <span className="muted2">—</span>}</div>
+        <div className="rv-wday-f">{list.length ? <><span>{days.length > 5 ? `${n}t` : nTrades(n)}</span><span>{days.length > 5 ? '' : 'WR '}{Math.round(winPct(w, l))}%</span></> : <span className="muted2">—</span>}</div>
       </div>
     </div>
   );
@@ -648,7 +648,7 @@ function PeriodPnl({ period, label, net }) {
     <div>
       <div className="rv-tile-l">{label}</div>
       <div className={`rv-hval ${tone.money(total)}`} style={{ fontSize: 40 }}><Private>{money0(total)}</Private></div>
-      {gap !== 0 && <div className="muted" style={{ fontSize: 12, marginTop: 2 }} title="P&L is your ATAS balance minus your starting balance. The adjustment is what the journal's trades don't account for (missing fills, account fees…), so it isn't in the quarter or month figures.">Trades <Private>{money0(net)}</Private> · balance adj. <Private>{fmtMoney(gap, { sign: true, dp: 0 })}</Private></div>}
+      {gap !== 0 && <div className="muted" style={{ fontSize: 12, marginTop: 2 }} title="P&L is the balance your platform reports minus your starting balance. The adjustment is what the journal's trades don't account for (missing fills, account fees…), so it isn't in the quarter or month figures.">Trades <Private>{money0(net)}</Private> · balance adj. <Private>{fmtMoney(gap, { sign: true, dp: 0 })}</Private></div>}
     </div>
   );
 }

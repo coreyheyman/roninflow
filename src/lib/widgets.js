@@ -18,7 +18,7 @@ const PNL_OR_RATE = { key: 'metric', label: 'Show', choices: [['pnl', 'P&L'], ['
 
 export const WIDGETS = {
   net: { name: 'Total P&L', cat: 'kpi', w: 4, h: 4, minW: 2, minH: 3, desc: 'Net P&L with its trend and average trade' },
-  winRate: { name: 'Win Rate', cat: 'kpi', w: 4, h: 4, minW: 2, minH: 3, desc: 'Share of winning trades, with wins, losses and break-evens' },
+  winRate: { name: 'Win Rate', cat: 'kpi', w: 4, h: 4, minW: 2, minH: 3, desc: 'Wins out of wins and losses (breakevens aren’t counted), with all three counts' },
   profitFactor: { name: 'Profit Factor', cat: 'kpi', w: 4, h: 4, minW: 2, minH: 3, desc: 'Gross profit ÷ gross loss, on a gauge' },
   perfRatio: { name: 'Performance Ratio', cat: 'kpi', w: 4, h: 4, minW: 2, minH: 3, desc: 'Win rate × average win / average loss' },
   romad: { name: 'ROMAD', cat: 'kpi', w: 4, h: 4, minW: 2, minH: 3, desc: 'Return over max drawdown' },

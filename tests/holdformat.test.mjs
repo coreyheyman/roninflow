@@ -15,3 +15,22 @@ test('date and time together', () => {
   assert.equal(fmtDateTime('2025-03-04T09:31:00'), 'Mar 4, 2025 · 9:31 AM');
   assert.equal(fmtDateTime(''), '');
 });
+
+test('an open trade (no exit) never breaks date and time formatting', async () => {
+  const { fmtDate, fmtShortDate, fmtTime12, fmtTime24, fmtDateTime, holdSeconds } = await import('../src/lib/stats.js');
+  for (const v of [null, undefined, '', 'not a date']) {
+    assert.equal(fmtDate(v), '—');
+    assert.equal(fmtShortDate(v), '—');
+    assert.equal(fmtTime12(v), '—');
+    assert.equal(fmtTime24(v), '—');
+  }
+  assert.equal(fmtDateTime(null), '');
+  assert.equal(holdSeconds({ entry: '2026-12-01T09:30:00', exit: null }), 0);
+  assert.equal(holdSeconds({ entry: '2026-12-01T09:30:00', exit: '2026-12-01T09:31:00' }), 60);
+  assert.equal(fmtDate('2026-12-01'), 'Dec 1, 2026');
+});
+
+test('a trade without an exit can still be fingerprinted for duplicate checks', async () => {
+  const { fingerprint } = await import('../src/lib/importers.js');
+  assert.doesNotThrow(() => fingerprint({ accountId: 'a', symbol: 'MNQ', entry: '2026-12-01T09:30:00', exit: null, direction: 'Long', qty: 1, entryPrice: 1, exitPrice: null }));
+});

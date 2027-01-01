@@ -2,9 +2,62 @@
 
 Each release's notes on GitHub come from its section here (`## x.y.z`, newest first).
 
-## 2.6.1
+## 2.6.7
 
 - Choose Arabic (العربية) in the language menu for a right-to-left layout. Charts, symbols and prices keep their left-to-right order.
+
+## 2.6.6
+
+- **Commissions per account:** Accounts → Edit → Commissions, for trades that come in without one (Tradovate's Performance report, platforms that don't send fees).
+  - **Detect automatically** (the default): learns each market's rate from the account's own trades that came with a commission, or from your other accounts at the same prop firm.
+  - **Set manually:** one rate per contract per side, plus your own rate for any market you choose (add or remove markets).
+  - **Off:** trades without a commission are left as they are.
+  A commission your platform or file recorded is never changed. Filled-in commissions show where they came from on the trade, and changing or turning off the setting updates or removes them, including on trades already in the journal.
+
+**Updating:** **Update now** in the app, or restart RoninFlow after updating by hand.
+
+## 2.6.5
+
+- **Importing files works again:** since 2.6.0, choosing a file to import blanked the page for every platform, so no trades came in. Fixed.
+- **Tradovate Orders and Fills exports keep the time of day:** trades from these files were put at midnight. They now use the fill time, and the Fills export uses your local time rather than Tradovate's UTC copy of it.
+- **In-app updates restart reliably on Windows:** after updating a source folder, the journal now comes back up by itself. The helper that starts the "Trade Journal" task again used to stop along with the old server; it now runs on its own, and if the task doesn't start it runs the journal's launcher directly.
+- **Quicker in-app updates from a source folder:** packages are only reinstalled when the package list itself changes, not on every new version number.
+
+**Updating:** **Update now** in the app (installer copies, and source folders on 2.6.4 or later), or restart RoninFlow after updating by hand.
+
+## 2.6.4
+
+- **Update from inside the app, from a source folder too:** a copy that runs from the source code (not a git checkout) now updates itself with **Update now**. It downloads the release's new source package, checks it against the release's checksums, backs up your journal, replaces the app files (keeping each old file in `.update-backup`), installs packages if the list changed, rebuilds and restarts. On Windows the restart goes through the "Trade Journal" startup task; started by hand, it asks you to restart. Your `data` folder, logs and packages are never touched, and if anything fails every file is put back as it was. Each release now includes this source package.
+
+**Updating:** copies that run from the source code (2.6.4 on) and installer copies: **Update now** in the app. Otherwise restart RoninFlow and reopen the journal.
+
+## 2.6.3
+
+- **Win rate leaves breakevens out:** win rate is now wins ÷ (wins + losses). A breakeven trade, including anything inside your Breakeven range, counts as neither, so it no longer pulls your win rate down. For example, 19 wins, 4 losses and 17 breakevens is 83%, not 48%. This applies everywhere a win rate shows: the dashboard, journal, calendar, diary, reviews, strategies, mood charts and the coach.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall.
+
+## 2.6.2
+
+**Fixes**
+- **Open trades:** a trade that hasn't closed yet (no exit time) no longer breaks the Trading Journal page, editing that trade, sorting by exit time, the day's P&L curve in the diary, or duplicate checks on import. Its exit shows as "Open".
+- **Home server:** the journal now only serves files from inside its own app folder, even for unusual addresses.
+
+**Faster**
+- **First load:** the app's files are sent compressed: about 0.5 MB instead of 1.9 MB, so the journal opens much faster on a phone or over Tailscale. The home-server copy does the same.
+- **Daily Diary:** shows your newest days first and adds more as you scroll, so a journal with years of trades opens in about a second instead of several.
+- **Quieter console:** pages no longer log a refused request on every load when checking whether they're on the home server's copy.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall.
+
+## 2.6.1
+
+- **RoninFlowX accounts:** copies of the same account that RoninFlowX's built-in journal makes are now merged into one, with their trades and notes kept.
+- **Faster RoninFlowX sync:** the built-in journal and the standalone one now sync every 5 seconds instead of 15.
+- **Any platform:** text that assumed ATAS now says "your platform" (live balance, import hints, the window's stay-on-top button), and RoninFlowX is listed first among import sources and in bug reports.
+- **Live sync and gap filling:** improvements to completing missing openings and pairing fills.
+
+**Updating:** restart RoninFlow and reopen the journal. Nothing to reinstall.
 
 ## 2.6.0
 

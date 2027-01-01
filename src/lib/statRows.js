@@ -1,6 +1,6 @@
 // The trades behind a number on the dashboard or a review, and how they add up to it.
 import { closedAt, sortByClose, groupByDay, mostTraded } from './stats.js';
-import { isWin, isLoss, isBe } from './stats';
+import { isWin, isLoss, isBe } from './stats.js';
 
 /** The fall behind Max Drawdown: every trade from just after the high to the low. */
 function drawdownTrades(trades) {

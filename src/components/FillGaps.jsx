@@ -46,7 +46,8 @@ export default function FillGaps() {
   const seen = state.settings.connect?.cursor;
   useEffect(() => { load(); }, [load, seen]);
   const acct = state.settings.account;
-  const mine = gaps.filter((g) => acct === 'all' || g.account === acct), todo = mine.filter((g) => g.kind !== 'set'), done = mine.filter((g) => g.kind === 'set');
+  const folded = state.settings.connect?.folded || []; // copies already merged into the real account
+  const mine = gaps.filter((g) => !folded.includes(g.account) && (acct === 'all' || g.account === acct)), todo = mine.filter((g) => g.kind !== 'set'), done = mine.filter((g) => g.kind === 'set');
   if (!mine.length) return null;
   const send = async (g, body, said) => {
     setBusy(true);
@@ -60,7 +61,7 @@ export default function FillGaps() {
   return (
     <div className="panel" style={{ marginBottom: 16, padding: '12px 20px' }}>
       <button className="row gap8" style={{ width: '100%', textAlign: 'left' }} aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="grow">{todo.length ? `${todo.length} market${todo.length === 1 ? ' has fills' : 's have fills'} with a missing opening` : `Openings you added: ${done.length}`}</span>
+        <span className="grow">{todo.length ? `${todo.length} market${todo.length === 1 ? ' has fills' : 's have fills'} with a missing opening` : done.some((g) => g.list.some((o) => o.flat)) ? `Missing fills worked around: ${done.length}` : `Openings you added: ${done.length}`}</span>
         <span className="muted" style={{ fontSize: 13 }}>{open ? 'Hide' : 'Show'}</span>
       </button>
       {open && todo.map((g) => (
@@ -73,7 +74,12 @@ export default function FillGaps() {
           </div>
         </div>
       ))}
-      {open && done.map((g) => (
+      {open && done.map((g) => g.list.every((o) => o.flat) ? (
+        <div key={`${g.source}|${g.account}|${g.contract}|set`} className="row gap8 wrap" style={{ borderTop: '1px solid var(--border)', marginTop: 12, paddingTop: 12, fontSize: 13.5 }}>
+          <span className="grow"><b style={{ fontWeight: 600 }}>{g.contract}</b> <span className="muted"><Private>{g.account}</Private> · A fill before {g.list.map((o) => wallClock(o.time).slice(0, 16).replace('T', ' ')).join(' and ')} never arrived. Your broker showed nothing held, so the trade it belonged to is left out.</span></span>
+          <button className="btn xs" disabled={busy} onClick={() => send(g, { clear: true }, 'Back to the fills alone')}>Undo</button>
+        </div>
+      ) : (
         <div key={`${g.source}|${g.account}|${g.contract}|set`} className="row gap8 wrap" style={{ borderTop: '1px solid var(--border)', marginTop: 12, paddingTop: 12, fontSize: 13.5 }}>
           <span className="grow"><b style={{ fontWeight: 600 }}>{g.contract}</b> <span className="muted"><Private>{g.account}</Private> · {g.list.some((o) => o.auto) ? 'Your broker showed you already held' : 'You said it opened'} {g.list.map((o) => `${n(o.qty)} ${side(o.qty)}${o.price ? ` at ${fmtPx(o.price)}` : ''}`).join(', ')}</span></span>
           <button className="btn xs" disabled={busy} onClick={() => send(g, { clear: true }, 'Back to the fills alone')}>Undo</button>

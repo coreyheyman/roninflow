@@ -16,6 +16,7 @@ import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { createAiProxy } from './ai-proxy.js';
@@ -310,17 +311,41 @@ const TYPES = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.txt': 'text/plain',
 };
+// Text files go out compressed (brotli, or gzip for older browsers): the app's script is about 1.9 MB as built and
+// about 0.5 MB compressed, which is what makes the first load quick on a phone. Each file is compressed once per build.
+const COMPRESS = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.webmanifest', '.txt', '.map']);
+const packed = new Map(); // file → { stamp, br, gz }
+function sendFile(req, res, target, data, mtimeMs) {
+  const ext = path.extname(target).toLowerCase();
+  res.setHeader('Content-Type', TYPES[ext] || 'application/octet-stream');
+  res.setHeader('Cache-Control', target.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
+  const accept = String(req.headers['accept-encoding'] || '');
+  const enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gz' : null;
+  if (!COMPRESS.has(ext) || data.length < 1024) return res.end(data);
+  res.setHeader('Vary', 'Accept-Encoding');
+  if (!enc) return res.end(data);
+  const stamp = `${mtimeMs}:${data.length}`;
+  let p = packed.get(target);
+  if (!p || p.stamp !== stamp) { p = { stamp }; packed.set(target, p); }
+  if (!p[enc]) {
+    p[enc] = enc === 'br'
+      ? zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.length } })
+      : zlib.gzipSync(data, { level: 6 });
+  }
+  res.setHeader('Content-Encoding', enc === 'br' ? 'br' : 'gzip');
+  res.end(p[enc]);
+}
 function serveStatic(req, res) {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (p === '/') p = '/index.html';
   const file = path.normalize(path.join(DIST, p));
-  if (!file.startsWith(DIST)) { res.statusCode = 403; return res.end(); }
+  if (file !== DIST && !file.startsWith(DIST + path.sep)) { res.statusCode = 403; return res.end(); } // inside dist only, not a folder whose name starts the same
   const target = fs.existsSync(file) && fs.statSync(file).isFile() ? file : path.join(DIST, 'index.html');
   fs.readFile(target, (e, data) => {
     if (e) { res.statusCode = 503; res.setHeader('Content-Type', 'text/plain'); return res.end('The home server has not copied the journal from your PC yet. Turn the PC on for a minute.'); }
-    res.setHeader('Content-Type', TYPES[path.extname(target).toLowerCase()] || 'application/octet-stream');
-    res.setHeader('Cache-Control', target.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache');
-    res.end(data);
+    let mtimeMs = 0;
+    try { mtimeMs = fs.statSync(target).mtimeMs; } catch { /* sent uncached */ }
+    sendFile(req, res, target, data, mtimeMs);
   });
 }
 const sendJson = (res, code, obj, headers = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers }); res.end(JSON.stringify(obj)); };

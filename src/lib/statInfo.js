@@ -24,8 +24,8 @@ export const STATS = {
   },
   winRate: {
     name: 'Win rate',
-    what: 'The share of your trades that made money. On its own it says little: a 40% win rate is great if winners are much bigger than losers, and 70% can still lose money if losers are bigger.',
-    how: 'Winning trades ÷ all trades',
+    what: 'The share of your decided trades that made money; breakeven trades count as neither. On its own it says little: a 40% win rate is great if winners are much bigger than losers, and 70% can still lose money if losers are bigger.',
+    how: 'Winning trades ÷ (winning + losing trades). Breakeven trades are left out (Settings → Breakeven range sets how close to zero counts)',
     bench: 'Compare it with your break-even win rate (below) rather than with a fixed number.',
     read: (v, c) => {
       if (!c?.count) return none();

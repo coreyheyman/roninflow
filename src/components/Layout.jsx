@@ -49,7 +49,8 @@ function useReplicaStatus() {
         const r = await fetch('/api/replica/status', { cache: 'no-store' });
         if (r.status === 404 || r.status === 403) { gone = true; return; }
         const j = await r.json();
-        if (!dead && j?.role === 'replica') setSt(j);
+        if (j?.role !== 'replica') { gone = true; return; } // the PC itself: nothing to show
+        if (!dead) setSt(j);
       } catch { /* offline for a moment */ }
     };
     check();

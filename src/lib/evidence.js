@@ -2,7 +2,7 @@
 // how sure it can be, and one thing to do next whose result is measured afterwards. Everything is worked out
 // here from the journal. No AI provider sees it.
 import { symbolRoot } from './linkedTrades.js';
-import { isLoss } from './stats';
+import { isLoss, winPct } from './stats.js';
 
 const COPY_SECONDS = 5; // copies land on follower accounts within moments of each other
 const QUICK_SECONDS = 120;
@@ -69,8 +69,8 @@ function compare(inside, outside) {
   const ma = mean(a), mb = mean(b);
   const vr = (x, m) => x.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, x.length - 1);
   const se = Math.sqrt(vr(a, ma) / a.length + vr(b, mb) / b.length);
-  return { n: a.length, avg: ma, otherN: b.length, otherAvg: mb, total: ma * a.length, winRate: a.filter((v) => v > 0).length / a.length,
-    otherWinRate: b.filter((v) => v > 0).length / b.length, t: se ? (ma - mb) / se : 0 };
+  return { n: a.length, avg: ma, otherN: b.length, otherAvg: mb, total: ma * a.length, winRate: winPct(a.filter((v) => v > 0).length, a.filter((v) => v < 0).length) / 100,
+    otherWinRate: winPct(b.filter((v) => v > 0).length, b.filter((v) => v < 0).length) / 100, t: se ? (ma - mb) / se : 0 };
 }
 
 const MIN = 10;

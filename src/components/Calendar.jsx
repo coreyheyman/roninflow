@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, ChevronRight as Chev } from 'lucide-react';
 import { useStore } from '../store/store';
 import { Fit, ScoreBox } from './ui';
-import { MONTHS_LONG, keyOf, fmtMoney, fmtCompact, fmtDuration, startOfCalWeek, toDate, dayOutcome } from '../lib/stats';
+import { MONTHS_LONG, keyOf, fmtMoney, fmtCompact, fmtDuration, startOfCalWeek, toDate, dayOutcome, winPct } from '../lib/stats';
 import { periodOf } from '../lib/reviews';
 import { useOpenReview } from '../lib/dayPopup';
 
@@ -59,6 +59,7 @@ export function PnlCalendar({ days, onDay, initial, compact = false }) {
           const wNet = wd.reduce((s, d) => s + d.net, 0);
           const wTrades = wd.reduce((s, d) => s + d.count, 0);
           const wWins = wd.reduce((s, d) => s + d.wins, 0);
+          const wLosses = wd.reduce((s, d) => s + d.losses, 0);
           return (
             <div className="cal-week" key={wi}>
               {shown(wk).map((d) => {
@@ -97,7 +98,7 @@ export function PnlCalendar({ days, onDay, initial, compact = false }) {
                       <Fit short={`${wNet > 0 ? '+' : ''}${fmtCompact(wNet)}`}>{fmtMoney(wNet, { sign: true })}</Fit>
                       <span className="phone-v">{`${wNet > 0 ? '+' : ''}${fmtCompact(wNet)}`}</span>
                     </div>
-                    <div className="muted" style={{ fontWeight: 500 }}>{wTrades}t<span className="wk-wr"> · {Math.round((wWins / wTrades) * 100)}%</span></div>
+                    <div className="muted" style={{ fontWeight: 500 }}>{wTrades}t<span className="wk-wr"> · {Math.round(winPct(wWins, wLosses))}%</span></div>
                   </>
                 )}
               </div>

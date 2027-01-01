@@ -1,7 +1,7 @@
 // Custom chart widget: group trades by a dimension (symbol, weekday, month, strategy …) and plot up to three metrics.
 import { toDate, keyOf, holdSeconds, groupByDay, closeDay, maxDrawdown, WEEKDAYS } from './stats.js';
 import { MOOD_FACTORS, MOOD_BUCKETS, STAR_BUCKETS, ratingShort } from './moodStats.js';
-import { isWin, isLoss } from './stats';
+import { isWin, isLoss } from './stats.js';
 
 const diaryFactor = (t, c, k) => {
   const f = MOOD_FACTORS[k];

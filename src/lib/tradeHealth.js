@@ -33,7 +33,7 @@ export function tradeHealth(trades) {
   return out;
 }
 
-const FROM = { broker: 'your broker', set: 'the rates you entered', published: 'your firm’s published rates', default: 'the journal’s own rate', missing: 'no source' };
+const FROM = { broker: 'your broker', set: 'the rates you entered', published: 'your firm’s published rates', default: 'the journal’s own rate', missing: 'no source', account: 'this account’s commission setting', detected: 'the rate detected from this account’s other trades', 'detected-firm': 'the rate detected from your other accounts at this firm' };
 /** Where a trade's fees came from, in words. Empty when it isn't known. */
 export const feeWords = (from) => String(from || '').split(',').filter((k) => FROM[k]).map((k) => FROM[k]).join(' and ');
 

@@ -84,7 +84,8 @@ test('days another add-on already sent 1-minute bars for are skipped', () => {
 });
 
 test('the list is written for MetaTrader as lines, only in folders that exist', () => {
-  const { dir, drop, h } = setup({ trades: [{ symbol: 'EURUSD', contract: 'EURUSD.m', source: 'metatrader', entry: '2026-11-13T06:40:00' }] });
+  const recent = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10); // writeWantedFiles looks back from the real clock
+  const { dir, drop, h } = setup({ trades: [{ symbol: 'EURUSD', contract: 'EURUSD.m', source: 'metatrader', entry: `${recent}T06:40:00` }] });
   h.writeWantedFiles();
   const text = fs.readFileSync(path.join(drop, 'price-wanted.txt'), 'utf8');
   const [line] = text.trim().split('\n');

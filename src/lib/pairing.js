@@ -26,13 +26,14 @@ export function rootSymbol(raw) {
  * Pair fills into round-trip trades per account + contract (handles scaling and reversals).
  * openings: { 'account|contract': [{ qty, price, time }] } — positions that were already open before these fills
  * (qty > 0 long, < 0 short). With a price it becomes a trade like any other; without one, the fills that close it
- * are left out. `cut` lists closing fills that had no opening to go with.
+ * are left out. { flat: true, time } says nothing was held just before `time`: a fill is missing, so whatever still
+ * looked open then is left out. `cut` lists closing fills that had no opening to go with, `dropped` what `flat` left out.
  */
 export function fillsToTrades(fills, { openings = {} } = {}) {
   const groups = {};
   for (const f of fills) (groups[`${f.account}|${f.contract}`] ||= []).push(f);
   const trades = [];
-  const open = [], cut = [];
+  const open = [], cut = [], dropped = [];
   for (const [key, list] of Object.entries(groups)) {
     list.sort((a, b) => a.time.localeCompare(b.time) || String(a.id).localeCompare(String(b.id), undefined, { numeric: true }) || a.row - b.row);
     let held = 0; // a position from before, at an unknown price
@@ -47,7 +48,10 @@ export function fillsToTrades(fills, { openings = {} } = {}) {
     const lost = (f, q) => { if (missing?.side !== Math.sign(q)) cut.push(missing = { account: f.account, contract: f.contract, root: f.root, side: Math.sign(q), qty: 0, first: f.time, last: f.time, price: f.price }); missing.qty += Math.abs(q); missing.last = f.time; };
     let pos = 0, cur = null;
     const start = (f, q) => { missing = null; cur = { f, dir: Math.sign(q), openQty: 0, openNot: 0, closeQty: 0, closeNot: 0, fees: 0, entry: f.time, exit: f.time, fills: 0, from: new Set() }; };
+    const flats = (openings[key] || []).filter((o) => o?.flat).map((o) => o.time).sort();
+    const clear = () => { if (cur) dropped.push({ since: cur.entry, last: cur.last }); pos = 0; cur = null; held = 0; };
     for (const f of list) {
+      while (flats.length && flats[0] <= f.time) { flats.shift(); clear(); }
       let q = f.side * f.qty;
       const feePer = f.qty ? Math.abs(f.commission || 0) / f.qty : 0;
       if (held) { // this fill closes (or adds to) the position from before
@@ -66,6 +70,7 @@ export function fillsToTrades(fills, { openings = {} } = {}) {
         if (f.spot && pos <= 0 && q < 0) { lost(f, q); break; }
         if (pos === 0) start(f, q);
         cur.fills++;
+        cur.last = f.time;
         if (f.feeSource) cur.from.add(f.feeSource);
         if (Math.sign(q) === cur.dir) {
           const a = Math.abs(q);
@@ -92,9 +97,31 @@ export function fillsToTrades(fills, { openings = {} } = {}) {
         }
       }
     }
+    if (flats.length) clear();
     if (pos !== 0 && cur) open.push({ account: cur.f.account, contract: cur.f.contract, qty: pos, since: cur.entry, first: list[0].time, last: list[list.length - 1].time });
   }
-  return { trades, open, cut };
+  return { trades, open, cut, dropped };
+}
+
+/**
+ * Where a fill is missing, for one market whose fills leave a position the broker says isn't there. The moment is the
+ * one that makes the trades around it shortest: pairing past a missing fill turns the gaps between trades into trades.
+ * Returns the time for a { flat: true, time } entry, or null.
+ */
+export function missingFillAt(fills, openings = []) {
+  const { account, contract } = fills[0], key = `${account}|${contract}`, ms = (t) => Date.parse(t);
+  const run = (extra) => fillsToTrades(fills, { openings: { [key]: [...openings, ...extra] } });
+  const since = openings.filter((o) => o.flat).map((o) => o.time).sort().at(-1) || '';
+  const times = [...new Set(fills.map((f) => f.time))].filter((t) => t > since).sort().slice(1);
+  if (fills.length) times.push(new Date(Math.max(...fills.map((f) => ms(f.time))) + 1).toISOString());
+  let best = null;
+  for (const time of times) {
+    const r = run([{ flat: true, time }]);
+    if (r.open.length) continue;
+    const cost = r.trades.reduce((s, t) => s + ms(t.exit) - ms(t.entry), 0) + r.dropped.reduce((s, d) => s + ms(d.last) - ms(d.since), 0);
+    if (!best || cost < best.cost) best = { time, cost };
+  }
+  return best?.time ?? null;
 }
 
 /**

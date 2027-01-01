@@ -4,7 +4,7 @@ import { useStore, navigate } from '../store/store';
 import { Seg, Popover, Modal, ModalHead, Money, Private, TrendBadge, Confirm, useToast, CloseX, Switch, DateRange } from '../components/ui';
 import { PnlChart } from '../components/Charts';
 import ImportModal from '../components/ImportModal';
-import { useAtasSync } from '../components/AtasSync';
+import { useAtasSync, usePlatform } from '../components/AtasSync';
 import { summarize, equityCurve, fmtDate, fmtShortDate, fmtMoney, fmtCompact, groupByDay, fmtTime12, todayKey, inRange, money0, uid, wallClock } from '../lib/stats';
 import { accountCost, accountBought, portfolioStats, FEE_KINDS, feeLog, costsIn } from '../lib/accountStats';
 import { accountBalanceInfo } from '../lib/balance';
@@ -14,6 +14,7 @@ import { PARTNERS, guessFirm } from '../lib/partners';
 import PastCurrency from '../components/PastCurrency';
 import { PayoutRulesModal } from '../components/PayoutRules';
 import PartnerDeals, { PartnerHint, useDeals } from '../components/PartnerDeals';
+import { commissionOf, detectRates, marketOf, ownFee } from '../lib/commissions';
 
 const AcctLogo = ({ name = '' }) => <div className="acct-logo">{(name.match(/[A-Za-z]/) || ['A'])[0].toUpperCase()}</div>;
 const STATUSES = ['Active', 'Breached', 'Passed', 'Funded'];
@@ -91,10 +92,66 @@ function CostModal({ account, onClose }) {
   );
 }
 
+/** Commissions for this account's trades that come in without one: detected from its trades that have one, or set here. */
+function CommissionFields({ f, setF, account }) {
+  const { state } = useStore();
+  const c = commissionOf(f);
+  const setC = (patch) => setF((x) => ({ ...x, commission: { ...commissionOf(x), ...patch } }));
+  const id = account?.id;
+  const mine = useMemo(() => (id ? state.trades.filter((t) => t.accountId === id) : []), [state.trades, id]);
+  const traded = useMemo(() => [...new Set(mine.map(marketOf))].filter(Boolean).sort(), [mine]);
+  // the markets with their own rate: the ones you've traded here and any you add
+  const markets = [...new Set([...traded, ...Object.keys(c.markets || {}).filter((m) => c.markets[m] != null)])].sort();
+  const [adding, setAdding] = useState('');
+  const addMarket = () => { const m = marketOf({ symbol: adding }); if (m) setC({ markets: { ...(c.markets || {}), [m]: c.markets?.[m] ?? '' } }); setAdding(''); };
+  const detected = useMemo(() => detectRates(state.trades, state.accounts.map((a) => (a.id === id ? { ...a, firm: f.firm || a.firm } : a))), [state.trades, state.accounts, id, f.firm]);
+  const without = mine.filter((t) => t.exit && !ownFee(t)).length, filledIn = mine.filter((t) => t.feeEst > 0).length;
+  const money = (v) => `$${Number(v).toFixed(2)}`;
+  return (
+    <div className="field full col gap8">
+      <Seg value={c.mode} onChange={(mode) => setC({ mode })} options={[{ value: 'auto', label: 'Detect automatically' }, { value: 'manual', label: 'Set manually' }, { value: 'off', label: 'Off' }]} />
+      {c.mode === 'auto' && (
+        <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
+          Learned from this account’s trades that came with a commission (or your other accounts at the same firm), per market.
+          {markets.length > 0 && (
+            <div className="col gap4" style={{ marginTop: 6 }}>
+              {markets.map((m) => {
+                const own = detected.byAccount.get(id)?.[m], firm = f.firm && detected.byFirm.get(f.firm)?.[m];
+                return <div key={m}><b style={{ color: 'var(--text)' }}>{m}</b>: {own ? `${money(own.rate)} per contract per side (from ${own.n} trade${own.n === 1 ? '' : 's'})` : firm ? `${money(firm.rate)} per contract per side (from your other accounts at this firm)` : 'nothing to learn from yet: set it manually'}</div>;
+              })}
+            </div>
+          )}
+        </div>
+      )}
+      {c.mode === 'manual' && (
+        <div className="row gap12 wrap" style={{ alignItems: 'flex-end' }}>
+          <label className="col gap4" style={{ width: 170 }}><span className="muted" style={{ fontSize: 12 }}>Per contract, each side</span>
+            <input className="input" type="number" min="0" step="0.01" placeholder="0.00" value={c.perSide || ''} onChange={(e) => setC({ perSide: Math.max(0, Number(e.target.value) || 0) })} /></label>
+          {markets.map((m) => (
+            <label key={m} className="col gap4" style={{ width: 110 }}>
+              <span className="row between muted" style={{ fontSize: 12 }}>{m}{!traded.includes(m) && <button type="button" className="linklike" title={`Remove ${m}`} onClick={() => { const { [m]: _gone, ...rest } = c.markets || {}; setC({ markets: rest }); }}>×</button>}</span>
+              <input className="input" type="number" min="0" step="0.01" placeholder={c.perSide ? Number(c.perSide).toFixed(2) : 'same'} value={c.markets?.[m] ?? ''} onChange={(e) => setC({ markets: { ...(c.markets || {}), [m]: e.target.value === '' ? (traded.includes(m) ? undefined : '') : Math.max(0, Number(e.target.value) || 0) } })} /></label>
+          ))}
+          <label className="col gap4" style={{ width: 150 }}><span className="muted" style={{ fontSize: 12 }}>Add a market</span>
+            <span className="row gap4">
+              <input className="input" placeholder="e.g. NQ" value={adding} onChange={(e) => setAdding(e.target.value.toUpperCase())} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addMarket(); } }} style={{ width: 90 }} />
+              <button type="button" className="btn sm" disabled={!adding.trim()} onClick={addMarket}>Add</button>
+            </span></label>
+        </div>
+      )}
+      <span className="muted" style={{ fontSize: 12 }}>
+        {c.mode === 'off' ? 'Trades without a commission are left as they are.' : `${c.mode === 'manual' ? 'Markets without their own rate use the rate per contract, each side. ' : ''}Only trades that came without a commission get one; a commission your platform or file recorded is never changed.`}
+        {id && without > 0 && c.mode !== 'off' ? ` ${without} trade${without === 1 ? '' : 's'} on this account came without one${filledIn ? `; ${filledIn === without ? 'all' : filledIn} ${filledIn === 1 && without === 1 ? 'has' : 'have'} one filled in` : ''}.` : ''}
+      </span>
+    </div>
+  );
+}
+
 function AccountForm({ open, onClose, account }) {
+  const mine = usePlatform();
   const { addAccount, updateAccount, state, setSetting } = useStore();
   const toast = useToast();
-  const init = () => ({ cost: '', fees: '', purchasedAt: account?.createdAt || todayKey(), ...(account || { name: '', phase: 'Challenge', market: 'Futures', plan: 'Classic', status: 'Active', initial: 50000, profitTarget: 3000, maxDrawdown: 2000, dailyLossLimit: 1000, broker: 'ATAS', autoSync: true }) });
+  const init = () => ({ cost: '', fees: '', purchasedAt: account?.createdAt || todayKey(), ...(account || { name: '', phase: 'Challenge', market: 'Futures', plan: 'Classic', status: 'Active', initial: 50000, profitTarget: 3000, maxDrawdown: 2000, dailyLossLimit: 1000, broker: '', autoSync: true }) });
   const [f, setF] = useState(init);
   // risk rules: 'default', 'profile:<id>' or 'own' (keep the account's own rules). A new account gets the profile
   // made for its max drawdown, until you pick something yourself.
@@ -152,13 +209,15 @@ function AccountForm({ open, onClose, account }) {
           </select>
           <span className="muted" style={{ fontSize: 12, marginTop: 4 }}>{profiles.length ? (riskSel == null && matches[0] ? `Picked “${matches[0].name}” for a ${money0(f.maxDrawdown)} max drawdown.` : 'Save profiles in Risk Management → Risk rules.') : 'Save risk profiles in Risk Management → Risk rules to pick one here.'}</span>
         </div>
-        <div className="field full"><label className="label">Broker / platform</label><input className="input" value={f.broker} onChange={set('broker')} /></div>
+        <div className="field full"><label className="label">Broker / platform</label><input className="input" value={f.broker} placeholder={mine.known ? mine.name : ''} onChange={set('broker')} /></div>
+        <div className="field full form-sep">Commissions <span className="muted">— for trades that come in without one</span></div>
+        <CommissionFields f={f} setF={setF} account={account} />
         <div className="field full form-sep">Cost <span className="muted">— used for return on investment with your payouts</span></div>
         <CostFields f={f} setF={setF} />
       </div>
       <div className="modal-foot">
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn white" disabled={!f.name.trim() || dupe} onClick={() => { const g = { ...cleanCost(f), firm: firmSel || undefined }; const id = account ? account.id : f.name.trim(); if (account) updateAccount(account.id, { ...g, name: f.name.trim() }); else addAccount({ ...g, name: f.name.trim(), id }); saveRisk(id); toast(account ? 'Account updated' : 'Account added'); onClose(); }}>{account ? 'Save' : 'Add account'}</button>
+        <button className="btn white" disabled={!f.name.trim() || dupe} onClick={() => { const g = { ...cleanCost(f), broker: f.broker || (!account && mine.known ? mine.name : ''), firm: firmSel || undefined }; const id = account ? account.id : f.name.trim(); if (account) updateAccount(account.id, { ...g, name: f.name.trim() }); else addAccount({ ...g, name: f.name.trim(), id }); saveRisk(id); toast(account ? 'Account updated' : 'Account added'); onClose(); }}>{account ? 'Save' : 'Add account'}</button>
       </div>
     </Modal>
   );
@@ -253,7 +312,7 @@ function AccountCard({ a, onOpen, onEdit, onDelete }) {
         <span className="muted" style={{ fontSize: 12.5 }}>Initial: {fmtCompact(a.initial)}{accountCost(a) > 0 && <> · Cost {fmtMoney(accountCost(a), { dp: 0 })}</>}</span>
         <TrendBadge value={(net / a.initial) * 100} />
         <div className="grow" />
-        <button className="row gap6 muted" style={{ fontSize: 11.5 }} title={a.syncDisabled ? 'ATAS sync is off for this account — click to turn on' : 'ATAS sync is on — click to turn off'} onClick={(e) => { e.stopPropagation(); updateAccount(a.id, { syncDisabled: !a.syncDisabled }); }}>
+        <button className="row gap6 muted" style={{ fontSize: 11.5 }} title={a.syncDisabled ? 'Auto sync is off for this account — click to turn on' : 'Auto sync is on — click to turn off'} onClick={(e) => { e.stopPropagation(); updateAccount(a.id, { syncDisabled: !a.syncDisabled }); }}>
           <RefreshCw size={12} style={{ color: a.syncDisabled ? undefined : 'var(--primary)' }} /> {a.syncDisabled ? 'Sync off' : 'Auto sync'}
         </button>
       </div>
@@ -415,6 +474,7 @@ export default function Accounts() {
   const [adding, setAdding] = useState(false);
   const [importing, setImporting] = useState(false);
   const sync = useAtasSync();
+  const mine = usePlatform();
   const [editing, setEditing] = useState(null);
   const [openId, setOpenId] = useState(null);
   const [del, setDel] = useState(null);
@@ -447,8 +507,8 @@ export default function Accounts() {
         <div className="grow" />
         <Seg value={view} onChange={setView} options={[{ value: 'grid', label: 'Grid', icon: LayoutGrid }, { value: 'list', label: 'List', icon: List }]} />
         <div className="sep-v" style={{ margin: '4px 6px' }} />
-        <button className="btn" onClick={sync.open}><RefreshCw size={15} /> Auto sync</button>
-        <button className="btn" data-edit onClick={() => setImporting(true)}><Upload size={15} /> Import from ATAS</button>
+        <button className="btn" onClick={() => (mine.isAtas ? sync.open() : navigate('connections'))}><RefreshCw size={15} /> Auto sync</button>
+        <button className="btn" data-edit onClick={() => setImporting(true)}><Upload size={15} /> Import trades</button>
         <button className="btn white" data-edit onClick={() => setAdding(true)}>Add account <Plus size={17} /></button>
       </div>
       {list.length === 0 && <div className="panel empty">No accounts match this filter.</div>}

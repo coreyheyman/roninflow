@@ -5,7 +5,7 @@
 //   POST /api/system/backup            → makes a backup now
 //   POST /api/system/settings          { keep, updateCheck }
 //   GET  /api/system/backups/<file>    → download one backup
-//   POST /api/system/update            → one-click update (Windows installer copies; header x-tj-update: 1)
+//   POST /api/system/update            → one-click update (installer, macOS/Linux service and source copies; header x-tj-update: 1)
 //
 // Backups: data/backups/journal-YYYY-MM-DD.json (one per day, made automatically when the journal changes and once
 // a day by the timer below), plus connect.json and vault.json copies, so a backup restores trades *and* connections.

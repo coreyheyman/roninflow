@@ -1,6 +1,7 @@
 // The desktop journal keeps working when no journal window is mounted.
 import { takesBalance } from './src/lib/balance.js';
 import { applyConnectBatch } from './src/lib/connectSync.js';
+import { foldCopies } from './src/lib/sameAccount.js';
 import { matchShot, pickTrade } from './src/lib/shotMatch.js';
 import { shotDoubt, shotKey } from './src/lib/tradeRecord.js';
 import { linkedTrades, shareTargets } from './src/lib/linkedTrades.js';
@@ -65,8 +66,10 @@ export function nativeJournal(data, connect, shots, log, riskApi) {
         const rows = connect.since(cursor > seq ? 0 : cursor);
         state = applyConnectBatch(state, rows, seq, balances).next;
       }
+      const whole = foldCopies(state), folded = whole !== state;
+      state = whole;
       const done = fileShots(state, batch);
-      if (seq !== cursor || balances.length || done.size) {
+      if (folded || seq !== cursor || balances.length || done.size) {
         if (!data.commit(state, version)) return;
         if (done.size) shots.filed(done);
       }

@@ -29,7 +29,7 @@ function tradeBars(d) {
 
 function dayChart(d) {
   let c = 0;
-  return [...d.trades].sort((a, b) => a.exit.localeCompare(b.exit)).map((t) => { c += t.pnl; return { label: fmtTime24(t.exit), y: Math.round(c * 100) / 100, tip: `${fmtTime12(t.exit)} · ${t.symbol} ${fmtMoney(t.pnl, { sign: true })}` }; });
+  return [...d.trades].sort((a, b) => String(a.exit || a.entry || '').localeCompare(String(b.exit || b.entry || ''))).map((t) => { c += t.pnl; return { label: fmtTime24(t.exit), y: Math.round(c * 100) / 100, tip: `${fmtTime12(t.exit)} · ${t.symbol} ${fmtMoney(t.pnl, { sign: true })}` }; });
 }
 
 export default function Diary({ sub }) {
@@ -106,6 +106,24 @@ function DiaryIndex() {
     return [...keys].sort((a, b) => b.localeCompare(a)).map((k) => ({ date: k, day: map.get(k) || null }));
   }, [days, state.diary, range, today]);
   const priv = state.settings.privacy;
+  // Draw the newest days first and more as you scroll: years of days, each with its own chart, take seconds to draw at once.
+  const step = view === 'list' ? 100 : 30;
+  const [shown, setShown] = useState(step);
+  useEffect(() => { setShown(step); }, [range, view, step]);
+  const more = useRef(null);
+  useEffect(() => {
+    const el = more.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return undefined;
+    const io = new IntersectionObserver((xs) => { if (xs.some((x) => x.isIntersecting)) setShown((n) => n + step); }, { rootMargin: '800px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [step, shown, entries.length]);
+  const visible = entries.slice(0, shown);
+  const moreBtn = shown < entries.length && (
+    <div ref={more} className="row center" style={{ padding: 16 }}>
+      <button className="btn sm" onClick={() => setShown((n) => n + step)}>Show more days ({entries.length - shown} left)</button>
+    </div>
+  );
   const currentDay = currentTradingDay(today);
   const commitment = useMemo(() => lastTomorrowNote(state.diary, currentDay), [state.diary, currentDay]);
   const acct = state.accounts.find((a) => a.id === state.settings.account);
@@ -159,7 +177,7 @@ function DiaryIndex() {
 
       {view === 'grid' && (
         <div className="day-grid">
-          {entries.map(({ date, day: d }) => (!d ? <EmptyDayCard key={date} date={date} today={today} onCheckIn={() => setWizard(date)} /> : (
+          {visible.map(({ date, day: d }) => (!d ? <EmptyDayCard key={date} date={date} today={today} onCheckIn={() => setWizard(date)} /> : (
             <div key={d.date} className="day-card" onClick={() => navigate(`diary/${d.date}`)}>
               <div className="top">
                 <span>{fmtDate(d.date)}</span>
@@ -205,13 +223,14 @@ function DiaryIndex() {
           )))}
         </div>
       )}
+      {view === 'grid' && moreBtn}
 
       {view === 'list' && entries.length > 0 && (
         <div className="tbl-wrap">
           <table className="tbl">
             <thead><tr>{['Date', 'Time', 'Net P&L', 'Win Rate', 'Profit Factor', 'Trades', 'Score'].map((h) => <th key={h}>{h}</th>)}</tr></thead>
             <tbody>
-              {entries.map(({ date, day: d }) => (!d ? (
+              {visible.map(({ date, day: d }) => (!d ? (
                 <tr key={date} onClick={() => navigate(`diary/${date}`)}>
                   <td>{fmtDate(date)} {date >= today && <span className="badge neutral" style={{ fontSize: 10.5, marginLeft: 6 }}>{date === today ? 'Today' : 'Upcoming'}</span>}</td>
                   <td className="muted" colSpan={6}>{state.diary[date]?.pre ? 'Check-in complete · no trades yet' : date >= today ? 'Check-in not started' : 'No trades — diary only'}</td>
@@ -229,9 +248,10 @@ function DiaryIndex() {
               )))}
             </tbody>
           </table>
-          <div className="pager"><span className="grow" />1 to {entries.length} of {entries.length} &nbsp; Page 1 of 1</div>
+          <div className="pager"><span className="grow" />1 to {visible.length} of {entries.length}</div>
         </div>
       )}
+      {view === 'list' && moreBtn}
 
       {view === 'calendar' && <PnlCalendar days={days} onDay={openDay} />}
 
